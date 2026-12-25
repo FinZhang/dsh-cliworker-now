@@ -2,7 +2,7 @@ import { readOnlyDispatchError } from './read-only-dispatch.ts'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { workerName } from '../shared/types.ts'
 import { assertDshAgentName } from '../shared/agent-names.ts'
-import { visibleModelChoices } from '../shared/model-presentation.ts'
+import { displayModelName } from '../shared/model-presentation.ts'
 import { integrationReport, isolationGuidance, readResolutions } from './isolated-merge-decisions.ts'
 import {
   CLI_NAME_GUIDANCE,
@@ -55,7 +55,7 @@ export function registerTools(this: ServiceContext): void {
         defineTool({
           name: 'cliworker_catalog',
           description:
-            '只读列出指定 CLI 在当前项目目录下可用的模型、每个模型的思考强度与模型变体 ID，以及角色预设；用于在 cliworker_start 中直接指定 model、reasoning_effort 和 role。只读：不派遣任务、不保存或修改选型、不弹问题卡。',
+            '只读列出指定 CLI 在当前项目目录下可用的模型、每个模型的思考强度与模型变体 ID，以及角色预设；同名模型按来源分别列出，优先使用完整 ID。用于在 cliworker_start 中直接指定 model、reasoning_effort 和 role。只读：不派遣任务、不保存或修改选型、不弹问题卡。',
           parameters: {
             cli: {
               type: 'string',
@@ -68,6 +68,7 @@ export function registerTools(this: ServiceContext): void {
           isConcurrencySafe: () => true,
           execute: async (args, exec) => {
             if (!exec.agent) throw new Error('A parent Agent is required')
+            this.runtime.assertPluginNotUpdating?.()
             const parent = await this.dispatchSubject(exec.agent)
             this.assertExecution(parent, true)
             if (isGenericWorkBuddyName(args.cli) || isGenericQoderName(args.cli))
@@ -86,9 +87,9 @@ export function registerTools(this: ServiceContext): void {
               parent,
             )
             signal.throwIfAborted()
-            const models = visibleModelChoices(catalog.models).map((model) => ({
+            const models = catalog.models.map((model) => ({
               id: model.id,
-              label: model.label,
+              label: displayModelName(model),
               efforts: model.efforts ?? [],
               ...(model.variants && Object.keys(model.variants).length ? { variants: model.variants } : {}),
             }))
@@ -107,7 +108,7 @@ export function registerTools(this: ServiceContext): void {
       this.ctx.tools.register(
         defineTool({
           name: 'cliworker_start',
-          description: `用户明确要求“调用 agy cli”或“用 glm cli 完成任务”时，调用本工具启动 CLI Worker。cli、title、prompt 必填；模型、思考强度与角色默认由插件选型流程收集，完成选型前不会启动任务。如果用户明确指定了模型或思考强度，先用只读 cliworker_catalog 查询该 CLI 当前项目目录，再把 model 与 reasoning_effort 一起传入（role 可选，省略或传“不使用角色预设”表示不使用角色预设）。两者同时提供时跳过选型卡并写入本对话记录；只提供其中一个时仍弹卡补齐。${CLI_NAME_GUIDANCE}。泛称 qoder / WorkBuddy 在双版本均安装时先通过原生询问选择版本。Host 在首次选择模型、思考强度与角色，或同项目新对话确认是否沿用时提问；同对话后续不重复。不要提前自行提问或增加确认，不代答。返回后台 job、worker ID、agentName 与 permission（本轮实际权限档位；未选过档位的 Worker 跟随主对话权限预设），向用户说明权限时以 permission 为准，不要自行推断。主对话的直接子 Agent（包括 CLI Worker）可同级派遣，新 Worker 归属主对话并与发起者同级；发起者不提供模型、强度、角色或会话 ID，每个主对话最多 6 个未结束的子 Agent 派遣。主对话的已有智能体续聊用 cliworker_followup；除泛称 qoder / WorkBuddy 的双版本选择外，其他歧义返回简短候选错误，不启动、不额外发问题卡。`,
+          description: `用户明确要求“调用 agy cli”或“用 glm cli 完成任务”时，调用本工具启动 CLI Worker。cli、title、prompt 必填；模型、思考强度与角色默认由插件选型流程收集，完成选型前不会启动任务。如果用户明确指定了模型或思考强度，先用只读 cliworker_catalog 查询该 CLI 当前项目目录，只将用户明确指定的 model 或 reasoning_effort 传入（role 可选，省略或传“不使用角色预设”表示不使用角色预设）。直选仅写入本对话记录，不改项目默认设定。两者同时提供时跳过选型卡；缺少的选项有多个候选时弹卡补齐。${CLI_NAME_GUIDANCE}。泛称 qoder / WorkBuddy 在双版本均安装时先通过原生询问选择版本。Host 在首次选择模型、思考强度与角色，或同项目新对话确认是否沿用时提问；同对话后续不重复。不要提前自行提问或增加确认，不代答。返回后台 job、worker ID、agentName 与 permission（本轮实际权限档位；未选过档位的 Worker 跟随主对话权限预设），向用户说明权限时以 permission 为准，不要自行推断。主对话的直接子 Agent（包括 CLI Worker）可同级派遣，新 Worker 归属主对话并与发起者同级；发起者不提供模型、强度、角色或会话 ID，每个主对话最多 6 个未结束的子 Agent 派遣。主对话的已有智能体续聊用 cliworker_followup；除泛称 qoder / WorkBuddy 的双版本选择外，其他歧义返回简短候选错误，不启动、不额外发问题卡。`,
           parameters: {
             cli: {
               type: 'string',
@@ -129,7 +130,7 @@ export function registerTools(this: ServiceContext): void {
             model: {
               type: 'string',
               description:
-                '可选。用户明确指定的模型 ID、模型变体 ID 或目录中的显示名；先用 cliworker_catalog 查询本 CLI 当前项目目录。与 reasoning_effort 同时提供时跳过选型卡；只提供其中一个时仍弹卡补齐。',
+                '可选。用户明确指定的模型 ID、模型变体 ID 或目录中的显示名；先用 cliworker_catalog 查询本 CLI 当前项目目录。与 reasoning_effort 同时提供时跳过选型卡；缺少的选项有多个候选时弹卡补齐。',
             },
             reasoning_effort: {
               type: 'string',
@@ -146,6 +147,7 @@ export function registerTools(this: ServiceContext): void {
           isConcurrencySafe: () => true,
           execute: async (args, exec) => {
             if (!exec.agent) throw new Error('A parent Agent is required')
+            this.runtime.assertPluginNotUpdating?.()
             const parent = await this.dispatchSubject(exec.agent)
             this.assertExecution(parent, true)
             const { questionAgent, initiator } = await this.siblingDispatch(exec.agent, parent, exec.signal)
@@ -169,14 +171,10 @@ export function registerTools(this: ServiceContext): void {
                     ...(args.reasoning_effort !== undefined ? { effort: args.reasoning_effort } : {}),
                     ...(args.role !== undefined ? { role: args.role } : {}),
                   }
-            const setup = await this.chooseDispatch(
-              parent,
-              AbortSignal.any([exec.signal, this.disposed.signal]),
-              cli,
-              questionAgent,
-              initiator,
-              direct,
-            )
+            const signal = AbortSignal.any([exec.signal, this.disposed.signal])
+            const setup = await (initiator || direct
+              ? this.chooseDispatch(parent, signal, cli, questionAgent, initiator, direct)
+              : this.chooseDispatch(parent, signal, cli, questionAgent))
             exec.signal.throwIfAborted()
             return this.launch(
               parent,

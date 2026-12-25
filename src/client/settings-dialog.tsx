@@ -893,7 +893,7 @@ function OpenSettingsDialog({
             }
           />
         ) : page === 'plugin' ? (
-          <CustomUpdatePane api={api} sessionId={sessionId} />
+          <CustomUpdatePane key={sessionId} api={api} sessionId={sessionId} />
         ) : (
           <CliSettings
             accountClose={accountClose}

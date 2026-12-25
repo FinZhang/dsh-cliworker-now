@@ -1081,8 +1081,8 @@ export const en = {
   '正在保存同目录写任务并行…': 'Saving parallel writes…',
   '同目录写任务并行未保存，请重试': 'Parallel writes setting was not saved. Try again',
   '完全并行（危险）': 'Fully parallel (unsafe)',
-  '忽略同目录写冲突和主对话写锁，可能导致文件互相覆盖、Git 冲突、构建与测试结果污染、Worker 行为异常。开启时会把最高同时对话数设为 4。':
-    "Ignores same-directory write conflicts and the main conversation's write lock. Files may overwrite each other; Git conflicts, build/test pollution and strange Worker behavior are likely. Turning it on also sets the maximum concurrent conversations to 4.",
+  '允许多个 Worker 直接写入同一目录，优先于隔离副本设置，合并期间仍需等待，可能导致文件互相覆盖、Git 冲突、构建与测试结果污染、Worker 行为异常。开启时会把低于 4 的最高同时对话数提高到 4。':
+    'Workers can write to the same directory, overriding automatic isolation. They still wait for merges. Files may overwrite each other; Git conflicts, build/test pollution and strange Worker behavior are likely. Turning it on raises the concurrency limit to 4 if it was lower.',
   '正在保存完全并行…': 'Saving full parallel mode…',
   '完全并行设置未保存，请重试': 'Full parallel setting was not saved. Try again',
   // ask before dispatch (general-settings)
@@ -1125,6 +1125,10 @@ export const en = {
   'Codex 当前账号未返回可用的限额数据': 'Codex did not return usable quota data for the current account',
   'Antigravity 当前未返回可用的额度信息': 'Antigravity did not return usable quota information',
   '暂不支持查询此 CLI 的套餐额度': 'Plan quota lookup is not supported for this CLI yet',
+  '当前目录没有支持该思考强度的模型；任务尚未启动':
+    'No model in this catalog supports the requested reasoning effort. The task has not started.',
+  '模型变体与思考强度不匹配；任务尚未启动':
+    'The model variant does not match the reasoning effort. The task has not started.',
   'CLI 进程尚未退出，请稍后重试': 'The CLI process has not exited yet. Try again later',
   // npm platform components: Host messages shown by hostText(); keep exactly equal to the Host source text
   'npm 安装需要修复或重新核验：平台组件或版本探针未通过，请重新安装或稍后重试':
@@ -1477,6 +1481,25 @@ export const en = {
   插件目录: 'Plugin folder',
   // custom-update-page（「插件更新」页面，归 custom-update-page.tsx 维护）
   插件更新: 'Plugin update',
+  构建命令执行失败或超时: 'Build command failed or timed out',
+  未找到可更新的插件源码仓库: 'No updatable plugin checkout found',
+  '当前处于分离头状态，请先切回自定义分支': 'Detached HEAD. Switch to your custom branch first.',
+  '该名称为多版本 CLI 统称，请先明确具体版本后再查询目录':
+    'This name covers multiple CLI editions. Specify the edition before requesting the catalog.',
+  '额度查询暂时繁忙，请稍后重试': 'Quota lookup is busy. Try again shortly.',
+  合并冲突: 'Merge conflict',
+  插件更新运行环境不可用: 'Plugin update environment unavailable',
+  'Git 输出过长，已停止更新': 'Git output exceeded the limit. Update stopped.',
+  '推送进程退出未确认，已保留更新锁': 'Push process exit unconfirmed. The update lock was retained.',
+  '推送已取消，远端状态待核实': 'Push cancelled. Verify the remote state.',
+  '已推送到 origin': 'Pushed to origin',
+  '模型专属限额 {count}': 'Model-specific limit {count}',
+  '{count} 天': '{count} days',
+  '模型短名对应多个来源，请指定完整模型 ID':
+    'Multiple providers match this model name. Specify the full model ID.',
+  '更新进程退出未确认，请检查仓库状态':
+    'Could not confirm that the update process exited. Check the repository.',
+  'Git 命令执行失败或超时': 'Git command failed or timed out',
   把官方版本合并到自定义分支并重新构建: 'Merge the official version into the custom branch and rebuild',
   '当前 Host 版本不支持插件更新，请更新 CLI Worker 插件':
     'This Host version does not support plugin updates. Update the CLI Worker plugin',
@@ -1510,7 +1533,24 @@ export const en = {
     'These files conflict with the official version; the update will abort the merge:',
   '现在不能更新插件：{reasons}': 'The plugin cannot be updated now: {reasons}',
   未找到插件源码仓库: 'Plugin source repository not found',
-  '仓库没有 upstream 远程': 'The repository has no upstream remote',
+  '未配置可信的官方 upstream 远程': 'Configure the official repository as upstream',
+  读取官方版本标签失败: 'Could not read official release tags',
+  '拉取 upstream 失败': 'Could not fetch upstream',
+  判断上游版本失败: 'Could not compare the upstream version',
+  合并预检失败: 'Merge preview failed',
+  '构建失败；已回退到合并前的提交': 'Build failed. Restored the pre-merge commit.',
+  '构建失败；未确认安全回退，请检查仓库状态':
+    'Build failed. Could not confirm rollback. Check the repository.',
+  '推送到 origin 失败': 'Push to origin failed',
+  'origin 推送地址不是指定 fork，已跳过推送':
+    'Skipped push because origin does not point to the configured fork',
+  '仓库状态或活动任务已变化，已跳过推送': 'Skipped push because the repository or active tasks changed',
+  '仓库状态或活动任务已变化，请重新检查': 'The repository or active tasks changed. Check again.',
+  '合并官方版本时发生冲突，已中止合并': 'Merge aborted due to conflicts',
+  '合并官方版本时发生冲突，请检查仓库状态': 'Merge conflict. Check the repository.',
+  '合并官方版本失败，已中止合并': 'Merge failed and was aborted',
+  '合并官方版本失败，请检查仓库状态': 'Merge failed. Check the repository.',
+  '无法获取插件更新锁，请检查仓库状态': 'Could not acquire the plugin update lock. Check the repository.',
   当前处于分离头状态: 'HEAD is detached',
   仓库中有正在进行的合并: 'A merge is already in progress in the repository',
   工作树有未提交的改动: 'The work tree has uncommitted changes',

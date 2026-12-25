@@ -268,7 +268,10 @@ it('account change during questions keeps the answers when the current account o
   f.setBinding('synthetic-account-b')
   f.respond(1, { cliworker_effort: 'High', cliworker_role: NO_ROLE_LABEL })
   const selected = await pending
-  expect(selected).toMatchObject({ preference: { model: 'fixture-a', effort: 'high' }, binding: 'synthetic-account-b' })
+  expect(selected).toMatchObject({
+    preference: { model: 'fixture-a', effort: 'high' },
+    binding: 'synthetic-account-b',
+  })
   expect(f.storage.conversationSetup('parent', f.project, 'antigravity')).toEqual(selected)
 })
 
@@ -487,7 +490,10 @@ it('parallel dispatches of a settled conversation check the catalog together ins
 
 it('a settled setup the catalog no longer offers asks once in turn, and parallel callers share the new answer', async () => {
   const f = fixture()
-  f.storage.setConversationSetup('parent', f.project, { ...f.setup, preference: { ...f.setup.preference, model: 'retired' } })
+  f.storage.setConversationSetup('parent', f.project, {
+    ...f.setup,
+    preference: { ...f.setup.preference, model: 'retired' },
+  })
   const one = f.choose(),
     two = f.choose()
   await f.complete()
@@ -614,9 +620,11 @@ it('asking off rejects without saving when execution is refused after the setup 
   const f = fixture()
   f.storage.setDispatchSetup(f.project, f.setup)
   f.storage.setGeneralSettings({ askBeforeDispatch: false })
-  f.service['host'].assertExecution.mockImplementationOnce(() => {}).mockImplementationOnce(() => {
-    throw new Error('Harness 当前为只读权限')
-  })
+  f.service['host'].assertExecution
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {
+      throw new Error('Harness 当前为只读权限')
+    })
   await expect(f.choose('new')).rejects.toThrow('只读')
   expect(f.ask).not.toHaveBeenCalled()
   expect(f.storage.conversationSetup('new', f.project, 'antigravity')).toBeUndefined()
@@ -684,11 +692,13 @@ it('asking off reaches launch through cliworker_start with the saved setup and n
 })
 
 it('asks on an explicit sibling initiator surface but saves the complete setup under the main conversation', async () => {
-  const f = fixture(), parent = f.agent(), child = f.agent('synthetic-initiator', '/different/child')
+  const f = fixture(),
+    parent = f.agent(),
+    child = f.agent('synthetic-initiator', '/different/child')
   const waiting = f.service['host'].chooseDispatch(parent, new AbortController().signal, 'antigravity', child)
   await f.complete()
   await waiting
-  expect(f.requests.every(row => row.request.agent === child)).toBe(true)
+  expect(f.requests.every((row) => row.request.agent === child)).toBe(true)
   expect(f.storage.conversationSetup(parent.id, f.project, 'antigravity')).toBeDefined()
   expect(f.storage.conversationSetup(child.id, f.project, 'antigravity')).toBeUndefined()
 })
@@ -961,4 +971,61 @@ it('requires full authorization when the one-shot binding cannot be verified', a
   await job.host.launch(job.parent, 'test', 'test', setup.preference, 'plan')
   expect(job.host.querySelection).toHaveBeenCalledOnce()
   expect(job.host.runtime.submit).toHaveBeenCalledOnce()
+})
+
+it('simulated direct overrides are scoped to the conversation and preserve the project role', async () => {
+  const f = fixture()
+  const saved = {
+    ...f.setup,
+    role: { presetId: 'fixture', name: 'Review', summary: 'Synthetic', prompt: 'Review' },
+  }
+  f.storage.setDispatchSetup(f.project, saved)
+  const selected = await f.service.host.chooseDispatch(
+    f.agent(),
+    new AbortController().signal,
+    'antigravity',
+    undefined,
+    undefined,
+    { model: 'fixture-a', effort: ' high ' },
+  )
+  expect(selected.preference.effort).toBe('high')
+  expect(selected.role).toBeNull()
+  expect(f.storage.conversationSetup('parent', f.project, 'antigravity')).toEqual(selected)
+  expect(f.storage.dispatchSetup(f.project, 'antigravity')).toEqual(saved)
+})
+
+it('rejects ambiguous short names and unknown direct roles before questions', async () => {
+  const f = fixture()
+  f.setModels([
+    { id: 'one/model', label: 'model', efforts: ['low'] },
+    { id: 'two/model', label: 'model', efforts: ['low'] },
+  ])
+  const choose = (direct: object) =>
+    f.service.host.chooseDispatch(
+      f.agent(),
+      new AbortController().signal,
+      'antigravity',
+      undefined,
+      undefined,
+      direct,
+    )
+  await expect(choose({ model: 'model' })).rejects.toThrow('完整模型 ID')
+  await expect(choose({ role: 'SIMULATED missing' })).rejects.toThrow('未找到角色预设')
+  expect(f.ask).not.toHaveBeenCalled()
+  expect((await choose({ model: 'two/model' })).preference.model).toBe('two/model')
+  f.setModels([
+    {
+      id: 'base',
+      label: 'Simulated',
+      efforts: ['low', 'high'],
+      variants: { low: 'base-low', high: 'base-high' },
+    },
+  ])
+  await expect(choose({ model: 'base-low', effort: 'high' })).rejects.toThrow('模型变体')
+  await expect(choose({ effort: 'max' })).rejects.toThrow('没有支持')
+  expect((await choose({ model: 'base-high' })).preference).toMatchObject({
+    model: 'base-high',
+    effort: 'high',
+  })
+  expect(f.ask).not.toHaveBeenCalled()
 })

@@ -215,6 +215,19 @@ describe('direct children dispatch siblings under the main conversation', () => 
     })
     expect(f.chooseDispatch.mock.calls[0]![3]).toBe(f.parent)
   })
+  it('drops simulated selection overrides from sibling requests', async () => {
+    const f = await fixture()
+    f.source()
+    await f.start({ model: 'override', reasoning_effort: 'high', role: 'override' })
+    expect(f.chooseDispatch).toHaveBeenCalledWith(
+      f.parent,
+      expect.any(AbortSignal),
+      'codex',
+      expect.anything(),
+      expect.objectContaining({ kind: 'worker' }),
+      undefined,
+    )
+  })
   it('allows a sibling initiated by another sibling to dispatch without adding a level', async () => {
     const f = await fixture(),
       source = f.source()

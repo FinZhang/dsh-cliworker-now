@@ -61,6 +61,8 @@ export async function settingsConnectionStatus(
       })
     }
     host.runtime.assertCliEnabled(id)
+    if (host.pluginUpdates?.updating || host.runtime.pluginUpdating?.())
+      return JSON.stringify(host.connectionCache().status(id))
     // Host-owned refresh outlives this quick snapshot request; close/invalidation cancels it.
     const account = !host.connectionCache().fresh(id, 'account')
     const catalog = !host.connectionCache().fresh(id, 'catalog')
@@ -113,6 +115,7 @@ export async function preloadSettingsConnectionNow(
   kind: 'account' | 'catalog',
   signal: AbortSignal,
 ) {
+  this.runtime.assertPluginNotUpdating?.()
   const release = this.options.cliMaintenance?.using(cli)
   try {
     const allowed = kind === 'account' ? BACKGROUND_ACCOUNT_CLIS : BACKGROUND_CATALOG_CLIS
@@ -141,7 +144,10 @@ export function loadSettingsAccount(
     cli,
     'account',
     AbortSignal.any([signal, this.disposed.signal]),
-    (control) => this.accounts.status(cli, this.machineDirectory(), control, { background }),
+    (control) => {
+      this.runtime.assertPluginNotUpdating?.()
+      return this.accounts.status(cli, this.machineDirectory(), control, { background })
+    },
     refresh,
   )
 }
@@ -156,6 +162,7 @@ export async function loadSettingsCatalog(
   background = false,
 ) {
   const assertAccountIdle = () => {
+    this.runtime.assertPluginNotUpdating?.()
     if (this.accounts?.isBusy?.(cli)) throw new Error('请先关闭账号终端')
   }
   // The terminal's reservation is also the catalog admission gate. It is
@@ -233,10 +240,12 @@ export async function cliExecutablePath(
 ): Promise<string> {
   let release: (() => void) | undefined
   try {
+    host.runtime.assertPluginNotUpdating?.()
     await host.parent(parentSessionId)
     const id = validate.enum(CLI_IDS).parse(cli)
     const control = AbortSignal.any([signal, host.disposed.signal])
     control.throwIfAborted()
+    host.runtime.assertPluginNotUpdating?.()
     release = host.options?.cliMaintenance?.using(id)
     // While a CLI is in use, expose its saved selection without probing or
     // replacing an installation under an active task/account terminal.
@@ -264,11 +273,13 @@ export async function refreshCliExecutablePath(
 ): Promise<string> {
   let release: (() => void) | undefined
   try {
+    host.runtime.assertPluginNotUpdating?.()
     await host.parent(parentSessionId)
     const id = validate.enum(CLI_IDS).parse(cli)
     const operation = validate.enum(['manual', 'refresh', 'auto']).parse(action)
     const control = AbortSignal.any([signal, host.disposed.signal])
     control.throwIfAborted()
+    host.runtime.assertPluginNotUpdating?.()
     release = host.options?.cliMaintenance?.using(id)
     host.runtime.assertAccountIdle(id)
     if (host.accounts.isBusy(id)) throw new Error('请先关闭此 CLI 的账号终端再修改路径')

@@ -4384,3 +4384,31 @@ describe('settings connection snapshots from the Host (simulated)', () => {
     expect(t.accountStatus).not.toHaveBeenCalled()
   })
 })
+
+it('does not send a concurrency patch to simulated older Hosts lacking full parallel writes', async () => {
+  const saveGeneralSettings = vi.fn()
+  const t = await setup({
+    generalSettings: vi.fn(async () => remote({ maxConcurrent: 2, defaultMaxConcurrent: 2 })),
+    saveGeneralSettings,
+  })
+  await t.click('CLI Worker 设置')
+  expect(t.button('完全并行（危险）').props.disabled).toBe(true)
+  expect(saveGeneralSettings).not.toHaveBeenCalled()
+})
+
+it.each([2, 4, 8])(
+  'only raises lower concurrency limits for full parallel writes (simulated %s)',
+  async (maxConcurrent) => {
+    const current = { maxConcurrent, defaultMaxConcurrent: 2, unsafeParallelWrites: false }
+    const saveGeneralSettings = vi.fn(async (_session, raw: string) =>
+      remote({ ...current, ...JSON.parse(raw) }),
+    )
+    const t = await setup({ generalSettings: vi.fn(async () => remote(current)), saveGeneralSettings })
+    await t.click('CLI Worker 设置')
+    await t.click('完全并行（危险）')
+    expect(JSON.parse(saveGeneralSettings.mock.calls[0]![1])).toEqual({
+      unsafeParallelWrites: true,
+      ...(maxConcurrent < 4 ? { maxConcurrent: 4 } : {}),
+    })
+  },
+)

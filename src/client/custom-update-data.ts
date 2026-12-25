@@ -24,6 +24,7 @@ export interface CustomUpdateData {
 const record = (input: unknown): input is Record<string, unknown> =>
   typeof input === 'object' && input !== null && !Array.isArray(input)
 class InvalidCustomUpdateSnapshot extends Error {}
+const validTime = (value: unknown) => typeof value === 'number' && Number.isFinite(new Date(value).getTime())
 const validOperation = (input: unknown): input is CustomUpdateOperation =>
   record(input) &&
   typeof input.id === 'string' &&
@@ -36,7 +37,12 @@ const validOperation = (input: unknown): input is CustomUpdateOperation =>
   input.conflictFiles.every((file) => typeof file === 'string') &&
   typeof input.log === 'string' &&
   typeof input.restartRequired === 'boolean' &&
-  typeof input.startedAt === 'number'
+  validTime(input.startedAt) &&
+  ['tag', 'toVersion', 'error', 'pushError'].every(
+    (key) => input[key] === undefined || typeof input[key] === 'string',
+  ) &&
+  ['alreadyUpToDate', 'pushed'].every((key) => input[key] === undefined || typeof input[key] === 'boolean') &&
+  (input.finishedAt === undefined || validTime(input.finishedAt))
 
 export function parseCustomUpdateSnapshot(raw: string): CustomUpdateSnapshot {
   let next: unknown
@@ -59,7 +65,7 @@ export function parseCustomUpdateSnapshot(raw: string): CustomUpdateSnapshot {
     next.blocked.every((reason) => CUSTOM_UPDATE_BLOCKED.has(reason)) &&
     (next.latestTag === undefined || typeof next.latestTag === 'string') &&
     (next.latestVersion === undefined || typeof next.latestVersion === 'string') &&
-    (next.checkedAt === undefined || typeof next.checkedAt === 'number') &&
+    (next.checkedAt === undefined || validTime(next.checkedAt)) &&
     (next.error === undefined || typeof next.error === 'string') &&
     (next.operation === undefined || validOperation(next.operation))
   if (!valid) throw new InvalidCustomUpdateSnapshot(t('收到无效的插件更新状态，请重试'))
@@ -75,8 +81,11 @@ interface State {
 
 export function useCustomUpdateData(api: API, sessionId: string): CustomUpdateData {
   const service = api.cliworker
-  const supported =
-    !!service.customUpdateSnapshot && !!service.checkCustomUpdate && !!service.startCustomUpdate
+  const supported = [
+    service.customUpdateSnapshot,
+    service.checkCustomUpdate,
+    service.startCustomUpdate,
+  ].every((method) => typeof method === 'function')
   const [state, setState] = useState<State>({ session: sessionId, loading: supported })
   const [pending, setPending] = useState<'check' | 'update'>()
   const [attempt, setAttempt] = useState(0)
@@ -88,30 +97,21 @@ export function useCustomUpdateData(api: API, sessionId: string): CustomUpdateDa
   }, [])
   const fail = useCallback((session: string, error: unknown) => {
     const message = operationMessage(error)
-    setState((old) =>
-      old.session === session
-        ? { ...old, error: message, loading: false }
-        : { session, error: message, loading: false },
-    )
-  }, [])
-
-  useEffect(() => {
-    if (!lifetime.current || lifetime.current.signal.aborted) lifetime.current = new AbortController()
-    const controller = lifetime.current
-    return () => controller.abort()
+    setState((old) => (old.session === session ? { ...old, error: message, loading: false } : old))
   }, [])
 
   // Load the local repository state, then check upstream tags once when the page opens.
   useEffect(() => {
+    pendingRef.current = undefined
+    setPending(undefined)
     if (!supported) {
       setState({ session: sessionId, loading: false })
       return
     }
     let alive = true
     const controller = new AbortController()
-    pendingRef.current = undefined
-    setPending(undefined)
-    setState((old) => (old.session === sessionId ? old : { session: sessionId, loading: true }))
+    lifetime.current = controller
+    setState({ session: sessionId, loading: true })
     void (async () => {
       try {
         const initial = parseCustomUpdateSnapshot(
@@ -119,7 +119,12 @@ export function useCustomUpdateData(api: API, sessionId: string): CustomUpdateDa
         )
         if (!alive) return
         accept(sessionId, initial)
-        if (!initial.repoAvailable || initial.operation?.phase === 'running') return
+        if (
+          !initial.repoAvailable ||
+          initial.operation?.phase === 'running' ||
+          initial.blocked.some((reason) => ['busy', 'unavailable', 'no-upstream'].includes(reason))
+        )
+          return
         pendingRef.current = 'check'
         setPending('check')
         try {
@@ -146,7 +151,9 @@ export function useCustomUpdateData(api: API, sessionId: string): CustomUpdateDa
     }
   }, [api, service, sessionId, supported, attempt, accept, fail])
 
-  const running = state.session === sessionId && state.snapshot?.operation?.phase === 'running'
+  const running =
+    state.session === sessionId &&
+    (state.snapshot?.operation?.phase === 'running' || !!state.snapshot?.blocked.includes('busy'))
   useEffect(() => {
     if (!supported || !running) return
     let alive = true
@@ -162,8 +169,8 @@ export function useCustomUpdateData(api: API, sessionId: string): CustomUpdateDa
             value(await service.customUpdateSnapshot!(sessionId, controller!.signal)),
           )
           if (alive) accept(sessionId, snapshot)
-        } catch {
-          // Keep the last snapshot; the next poll retries.
+        } catch (error) {
+          if (alive) fail(sessionId, error)
         } finally {
           inFlight = false
         }
@@ -174,63 +181,36 @@ export function useCustomUpdateData(api: API, sessionId: string): CustomUpdateDa
       clearInterval(timer)
       controller?.abort()
     }
-  }, [api, service, sessionId, supported, running, accept])
+  }, [api, service, sessionId, supported, running, accept, fail])
 
-  const check = useCallback(async () => {
-    const run = service.checkCustomUpdate
-    if (!run || pendingRef.current) return
-    const controller = new AbortController()
-    const signal = lifetime.current?.signal
-    const abort = () => controller.abort()
-    signal?.addEventListener('abort', abort, { once: true })
-    pendingRef.current = 'check'
-    setPending('check')
-    try {
-      const raw = value(await run(sessionId, controller.signal))
-      if (!controller.signal.aborted) accept(sessionId, parseCustomUpdateSnapshot(raw))
-    } catch (error) {
-      if (!controller.signal.aborted) fail(sessionId, error)
-    } finally {
-      signal?.removeEventListener('abort', abort)
-      if (pendingRef.current === 'check') {
-        pendingRef.current = undefined
-        setPending(undefined)
-      }
-    }
-  }, [service, sessionId, accept, fail])
-
-  const start = useCallback(
-    async (push: boolean) => {
-      const run = service.startCustomUpdate
-      if (!run || pendingRef.current) return
-      const controller = new AbortController()
+  const request = useCallback(
+    async (push?: boolean) => {
       const signal = lifetime.current?.signal
-      const abort = () => controller.abort()
-      signal?.addEventListener('abort', abort, { once: true })
-      pendingRef.current = 'update'
-      setPending('update')
+      if (!supported || !signal || signal.aborted || pendingRef.current || running) return
+      const action = push === undefined ? 'check' : 'update'
+      pendingRef.current = action
+      setPending(action)
       try {
-        const raw = value(await run(sessionId, push, controller.signal))
-        if (!controller.signal.aborted) accept(sessionId, parseCustomUpdateSnapshot(raw))
+        const raw = value(
+          await (push === undefined
+            ? service.checkCustomUpdate!(sessionId, signal)
+            : service.startCustomUpdate!(sessionId, push, signal)),
+        )
+        if (!signal.aborted) accept(sessionId, parseCustomUpdateSnapshot(raw))
       } catch (error) {
-        if (!controller.signal.aborted) fail(sessionId, error)
+        if (!signal.aborted) fail(sessionId, error)
       } finally {
-        signal?.removeEventListener('abort', abort)
-        if (pendingRef.current === 'update') {
+        if (!signal.aborted) {
           pendingRef.current = undefined
           setPending(undefined)
         }
       }
     },
-    [service, sessionId, accept, fail],
+    [supported, service, sessionId, running, accept, fail],
   )
-
-  const retry = useCallback(() => {
-    setState((old) =>
-      old.session === sessionId ? { ...old, error: undefined } : { session: sessionId, loading: true },
-    )
-    setAttempt((n) => n + 1)
-  }, [sessionId])
+  const check = useCallback(() => request(), [request])
+  const start = useCallback((push: boolean) => request(push), [request])
+  const retry = useCallback(() => setAttempt((n) => n + 1), [])
 
   const current = state.session === sessionId ? state : { session: sessionId, loading: true }
   return useMemo(

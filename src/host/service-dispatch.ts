@@ -127,12 +127,14 @@ async function askDispatchQuestions(
 export async function resolveDispatchName(this: ServiceContext, name: string, signal: AbortSignal) {
   const installed = async (cli: 'qoder' | 'qodercn' | 'workbuddycn' | 'workbuddy') => {
     signal.throwIfAborted()
+    this.runtime.assertPluginNotUpdating?.()
     const saved = this.options.cliExecutablePaths?.read(cli)
     const config = {
       ...this.options,
       cliExecutablePaths: undefined,
       ...(saved?.mode === 'manual' ? { [`${cli}Executable`]: saved.path } : {}),
     }
+    const release = this.options.cliMaintenance?.using(cli)
     try {
       await resolveCliExecutable(cli, this.backend, config, signal)
       signal.throwIfAborted()
@@ -155,6 +157,8 @@ export async function resolveDispatchName(this: ServiceContext, name: string, si
           return false
       }
       throw error
+    } finally {
+      release?.()
     }
   }
   return isGenericWorkBuddyName(name)
@@ -170,6 +174,7 @@ export async function chooseQoderVariant(
   questionAgent = agent,
   initiator?: WorkerInitiator,
 ) {
+  this.runtime.assertPluginNotUpdating?.()
   const signal = AbortSignal.any([callerSignal, this.disposed.signal])
   signal.throwIfAborted()
   const project = this.project(agent)
@@ -243,6 +248,7 @@ export async function chooseWorkBuddyVariant(
   questionAgent = agent,
   initiator?: WorkerInitiator,
 ) {
+  this.runtime.assertPluginNotUpdating?.()
   const signal = AbortSignal.any([callerSignal, this.disposed.signal])
   signal.throwIfAborted()
   const project = this.project(agent)
@@ -320,15 +326,22 @@ function resolveDirectModel(models: ModelChoice[], input: string): ModelChoice |
   const text = input.trim()
   if (!text) return undefined
   const lower = text.toLowerCase()
-  const byLabel = visibleModelChoices(models).find((model) => model.label.toLowerCase() === lower)
-  if (byLabel) return byLabel
-  const native = nativeModelName(text).trim().toLowerCase()
-  return models.find(
+  const exact = models.filter(
     (model) =>
       model.id.toLowerCase() === lower ||
-      Object.values(model.variants ?? {}).some((id) => id.toLowerCase() === lower) ||
-      nativeModelName(model.id).trim().toLowerCase() === native,
+      Object.values(model.variants ?? {}).some((id) => id.toLowerCase() === lower),
   )
+  const matches = exact.length
+    ? exact
+    : models.filter(
+        (model) =>
+          nativeModelName(model.id).trim().toLowerCase() === lower ||
+          displayModelName(model).toLowerCase() === lower,
+      )
+  if (!matches.length) return visibleModelChoices(models).find((model) => model.label.toLowerCase() === lower)
+  if (new Set(matches.map((model) => model.id)).size > 1)
+    throw new Error('模型短名对应多个来源，请指定完整模型 ID')
+  return matches[0]
 }
 
 /** Resolve an optional direct role: preset name/id, or an explicit no-role marker. */
@@ -361,12 +374,11 @@ export async function chooseDispatch(
   initiator?: WorkerInitiator,
   direct?: DirectDispatch,
 ): Promise<DispatchSetup> {
+  this.runtime.assertPluginNotUpdating?.()
   const signal = AbortSignal.any([callerSignal, this.disposed.signal])
   signal.throwIfAborted()
   this.runtime.assertCliEnabled(cli)
-  const directRequested =
-    direct !== undefined &&
-    (direct.model !== undefined || direct.effort !== undefined || direct.role !== undefined)
+  const directRequested = direct?.model !== undefined || direct?.effort !== undefined
   const project = this.project(agent)
   const key = JSON.stringify([agent.id, project, cli])
   const waits = (this.dispatchWaits ??= new Map())
@@ -395,7 +407,12 @@ export async function chooseDispatch(
         signal.throwIfAborted()
         this.assertExecution(agent, true)
         this.runtime.assertCliEnabled(cli)
-        if (!queued && !directRequested && this.runtime.storage.conversationSetup(agent.id, project, cli)) {
+        if (
+          !queued &&
+          !directRequested &&
+          direct?.role === undefined &&
+          this.runtime.storage.conversationSetup(agent.id, project, cli)
+        ) {
           release()
           held = false
         }
@@ -449,6 +466,10 @@ export async function chooseDispatch(
         const current = this.runtime.storage.conversationSetup(agent.id, project, cli)
         const useDirect = directRequested
         const request = direct ?? {}
+        const explicitRole =
+          request.role === undefined
+            ? undefined
+            : resolveDirectRole(this.runtime.storage.rolePresets(), request.role)
         let setup: DispatchSetup | undefined
         let selected = false
         if (!useDirect) {
@@ -472,7 +493,7 @@ export async function chooseDispatch(
                 {
                   id: 'cliworker_reuse',
                   header: '沿用设定',
-                  question: `是否沿用 ${modelLabel} · ${effortLabel(saved.preference.effort)} · ${saved.role?.name ?? '不使用角色预设'}？`,
+                  question: `是否沿用 ${modelLabel} · ${effortLabel(saved.preference.effort)} · ${(explicitRole === undefined ? saved.role : explicitRole)?.name ?? '不使用角色预设'}？`,
                   options: [{ label: '沿用' }, { label: '重新选择' }],
                 },
               ])
@@ -490,7 +511,7 @@ export async function chooseDispatch(
         if (!setup) {
           const offered = structuredClone(this.runtime.storage.rolePresets())
           if (useDirect) {
-            const requestedEffort = request.effort as Effort | undefined
+            const requestedEffort = request.effort?.trim() as Effort | undefined
             let chosen = request.model === undefined ? undefined : resolveDirectModel(models, request.model)
             if (request.model !== undefined && !chosen)
               throw new Error(
@@ -505,7 +526,10 @@ export async function chooseDispatch(
                 `模型“${chosen.label ?? displayModelName(chosen)}”不支持思考强度“${requestedEffort}”；可用强度：${(chosen.efforts ?? []).map(effortLabel).join('、') || '无'}`,
               )
             if (!chosen) {
-              const choices = visibleModelChoices(models)
+              const choices = visibleModelChoices(models).filter(
+                (model) => requestedEffort !== undefined && model.efforts?.includes(requestedEffort),
+              )
+              if (!choices.length) throw new Error('当前目录没有支持该思考强度的模型；任务尚未启动')
               const response = await ask([
                 {
                   id: 'cliworker_model',
@@ -521,32 +545,41 @@ export async function chooseDispatch(
                   : undefined
               if (!chosen?.efforts?.length) throw new Error('请选择列表中的模型')
             }
+            const input = request.model?.trim().toLowerCase()
+            const variant =
+              input &&
+              input !== chosen.id.toLowerCase() &&
+              Object.values(chosen.variants ?? {}).some((id) => id.toLowerCase() === input)
+            const efforts = (chosen.efforts ?? []).filter(
+              (item) => !variant || chosen.variants?.[item]?.toLowerCase() === input,
+            )
+            if (!efforts.length || (requestedEffort !== undefined && !efforts.includes(requestedEffort)))
+              throw new Error('模型变体与思考强度不匹配；任务尚未启动')
             let effort: Effort | undefined = requestedEffort
             if (effort === undefined) {
-              if (chosen.efforts!.length === 1) effort = chosen.efforts![0]
+              if (efforts.length === 1) effort = efforts[0]
               else {
                 const response = await ask([
                   {
                     id: 'cliworker_effort',
                     header: '思考强度',
                     question: `选择 ${chosen.label ?? displayModelName(chosen)} 的思考强度`,
-                    options: chosen.efforts!.map((item) => ({ label: effortLabel(item) })),
+                    options: efforts.map((item) => ({ label: effortLabel(item) })),
                   },
                 ])
                 const answer = response.answers.find((item) => item.id === 'cliworker_effort')
                 effort =
                   answer?.custom === undefined && answer?.selected.length === 1
-                    ? chosen.efforts!.find((item) => effortLabel(item) === answer.selected[0])
+                    ? efforts.find((item) => effortLabel(item) === answer.selected[0])
                     : undefined
               }
             }
-            if (!effort || !chosen.efforts!.includes(effort)) throw new Error('请选择思考强度；任务尚未启动')
+            if (!effort || !efforts.includes(effort)) throw new Error('请选择思考强度；任务尚未启动')
             setup = {
               preference: resolveModel(preferenceSchema.parse({ cli, model: chosen.id, effort }), models),
-              role: resolveDirectRole(offered, request.role),
+              role: explicitRole ?? null,
               binding,
             }
-            selected = true
           } else {
             const choices = visibleModelChoices(models)
             const response = await ask([
@@ -571,8 +604,8 @@ export async function chooseDispatch(
                 question: `选择 ${chosen.label} 的思考强度`,
                 options: chosen.efforts.map((effort) => ({ label: effortLabel(effort) })),
               })
-            questions.push(roleQuestion(offered))
-            const selection = await ask(questions)
+            if (explicitRole === undefined) questions.push(roleQuestion(offered))
+            const selection = questions.length ? await ask(questions) : { answers: [] }
             const effortAnswer = selection.answers.find((item) => item.id === 'cliworker_effort')
             const effort =
               chosen.efforts.length === 1
@@ -581,10 +614,15 @@ export async function chooseDispatch(
                   ? chosen.efforts.find((effort) => effortLabel(effort) === effortAnswer.selected[0])
                   : undefined
             const preference = resolveModel(preferenceSchema.parse({ cli, model: chosen.id, effort }), models)
-            setup = { preference, role: readRoleAnswer(offered, selection) ?? null, binding }
+            setup = {
+              preference,
+              role: explicitRole === undefined ? (readRoleAnswer(offered, selection) ?? null) : explicitRole,
+              binding,
+            }
             selected = true
           }
         }
+        if (explicitRole !== undefined) setup = { ...setup, role: explicitRole }
         // A remembered answer is never execution authority. Detect changes during any
         // question; an unasked setup was just checked, and launch checks it again.
         if (asked) {
@@ -618,7 +656,8 @@ export async function chooseDispatch(
         this.assertExecution(agent, true)
         this.runtime.assertCliEnabled(cli)
         if (this.project(agent) !== project) throw new Error('项目已变更，请重新选择')
-        if (selected) this.runtime.storage.setDispatchSetup(project, setup)
+        this.runtime.assertPluginNotUpdating?.()
+        if (selected && explicitRole === undefined) this.runtime.storage.setDispatchSetup(project, setup)
         if (current !== setup) this.runtime.storage.setConversationSetup(agent.id, project, setup)
         // resolveCliExecutable records its first auto-discovery in the empty path store.
         // Manual choices and subsequent revisions still require full authorization.

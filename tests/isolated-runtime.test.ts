@@ -1,6 +1,14 @@
 import { hostServiceFixture } from './fixtures/host-service.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -32,7 +40,8 @@ vi.mock('../src/host/isolated-workspace.ts', async (original) => {
   return {
     ...real,
     createIsolatedWorkspace: async (input: Parameters<typeof real.createIsolatedWorkspace>[0]) => {
-      if (copying.mode === 'refuse') throw new real.IsolationUnavailableError('项目文件数超过隔离副本上限（20000 个）')
+      if (copying.mode === 'refuse')
+        throw new real.IsolationUnavailableError('项目文件数超过隔离副本上限（20000 个）')
       if (copying.mode === 'hold') {
         // Start a real copy so cancellation has something to clean up.
         await real.createIsolatedWorkspace(input)
@@ -79,7 +88,8 @@ afterEach(async () => {
 })
 const pref = { model: 'fixture-model', effort: 'high' as const }
 const line = (event: object) => JSON.stringify(event) + '\n'
-const result = (id: string) => line({ event: 'result', result: { conversation_id: id, status: 'SUCCESS', response: 'done' } })
+const result = (id: string) =>
+  line({ event: 'result', result: { conversation_id: id, status: 'SUCCESS', response: 'done' } })
 class FakeBackend implements ProcessBackend {
   calls: { spec: SubprocessSpawnSpec; stdout: PassThrough; end: (code?: number) => void }[] = []
   async resolveExecutable() {
@@ -99,7 +109,13 @@ class FakeBackend implements ProcessBackend {
     }
     this.calls.push({ spec, stdout, end })
     spec.signal?.addEventListener('abort', () => end(143))
-    return { stdout, stderr, done, terminate: () => end(143), waitForExit: async () => (await done, true) } as SubprocessHandle
+    return {
+      stdout,
+      stderr,
+      done,
+      terminate: () => end(143),
+      waitForExit: async () => (await done, true),
+    } as SubprocessHandle
   }
   /** Completes call `index` as the CLI conversation `id`. */
   finish(index: number, id: string) {
@@ -123,7 +139,8 @@ function setup(isolated: boolean) {
 }
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 const until = (check: () => void) => vi.waitFor(check, { timeout: 5000, interval: 5 })
-const copyOf = (state: string, worker: Worker) => join(realpathSync(join(state, 'isolated')), worker.id, 'copy', 'project')
+const copyOf = (state: string, worker: Worker) =>
+  join(realpathSync(join(state, 'isolated')), worker.id, 'copy', 'project')
 
 function followReadOnlyParent(runtime: WorkerRuntime) {
   runtime.setAccessSnapshot((worker) => ({
@@ -329,7 +346,9 @@ describe('scheduling with the isolated-copy switch', () => {
     expect(b.worker.status).toBe('queued')
     expect(b.worker.isolation).toBeUndefined()
     expect(backend.calls).toHaveLength(1)
-    expect(runtime.snapshot('p', b.worker.id).timeline.some((row) => row.text === '未创建隔离副本')).toBe(true)
+    expect(runtime.snapshot('p', b.worker.id).timeline.some((row) => row.text === '未创建隔离副本')).toBe(
+      true,
+    )
     backend.finish(0, 'a')
     await a.done
     await until(() => expect(backend.calls).toHaveLength(2))
@@ -367,6 +386,25 @@ describe('copy lifecycle', () => {
     const copy = backend.calls[1]!.spec.cwd!
     return { ...context, a, b, copy }
   }
+
+  it('simulated parallel writers wait for a merge and then share the checkout', async () => {
+    const { runtime, backend, project, a, b } = await isolatedWorker()
+    backend.finish(0, 'a')
+    backend.finish(1, 'b')
+    await Promise.all([a.done, b.done])
+    runtime.setGeneralSettings({ unsafeParallelWrites: true })
+    const merging = runtime.mergeIsolation('p', b.worker.id)
+    const c = runtime.submit('p', project, 'c', 'c', pref, 'accept-edits')
+    const d = runtime.submit('p', project, 'd', 'd', pref, 'accept-edits')
+    expect(c.worker.status).toBe('queued')
+    expect(d.worker.status).toBe('queued')
+    await merging
+    await until(() => expect(backend.calls).toHaveLength(4))
+    expect(backend.calls.slice(2).map((call) => call.spec.cwd)).toEqual([project, project])
+    backend.finish(2, 'c')
+    backend.finish(3, 'd')
+    await Promise.all([c.done, d.done])
+  })
 
   it.each([false, true])('launch checks project configuration in the copy, released=%s', async (released) => {
     const { runtime, backend, project, a, b, copy } = await isolatedWorker()
@@ -469,7 +507,12 @@ describe('copy lifecycle', () => {
     await expect(runtime.mergeIsolation('p', b.worker.id)).rejects.toThrow('主目录中有写任务正在运行')
     backend.finish(0, 'a')
     await a.done
-    expect(await runtime.mergeIsolation('p', b.worker.id)).toEqual({ status: 'merged', written: ['src/a.ts'], deleted: [], kept: [] })
+    expect(await runtime.mergeIsolation('p', b.worker.id)).toEqual({
+      status: 'merged',
+      written: ['src/a.ts'],
+      deleted: [],
+      kept: [],
+    })
     expect(readFileSync(join(project, 'src', 'a.ts'), 'utf8')).toBe('ONE\ntwo\nthree\nfour\n')
     expect(existsSync(copy)).toBe(false)
     expect(b.worker.isolation).toEqual({ state: 'released', path: copy })
@@ -545,7 +588,9 @@ it('persists the switch and rejects a non-boolean value', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cwn-isolated-settings-')))
   cleanups.push(() => rmSync(root, { recursive: true, force: true }))
   let storage = new WorkerStorage(join(root, 'state'))
-  expect(storage.setGeneralSettings({ isolatedParallelWrites: true })).toEqual({ isolatedParallelWrites: true })
+  expect(storage.setGeneralSettings({ isolatedParallelWrites: true })).toEqual({
+    isolatedParallelWrites: true,
+  })
   expect(() => storage.setGeneralSettings({ isolatedParallelWrites: 'yes' })).toThrow()
   storage.close()
   storage = new WorkerStorage(join(root, 'state'))

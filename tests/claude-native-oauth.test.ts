@@ -58,6 +58,7 @@ function fixture(
     stderr?: string
     split?: boolean
     failDone?: boolean
+    stalledWrite?: boolean
   } = {},
 ) {
   const stdout = new PassThrough(),
@@ -73,7 +74,7 @@ function fixture(
       write(chunk, _encoding, callback) {
         const message = JSON.parse(String(chunk))
         messages.push(message)
-        callback()
+        if (!options.stalledWrite) callback()
         if (options.stderr) stderr.write(options.stderr)
         if (options.failDone) {
           reject(new Error('synthetic private credential must not escape'))
@@ -169,7 +170,9 @@ describe('Claude own native OAuth catalog', () => {
   it.each([{ subscription_type: null }, { subscription_type: 'api' }])(
     'requires a plan subscription and ignores API billing metadata: %j',
     (change) => {
-      expect(() => parseClaudeNativeOAuthCatalog(initialize(), { ...usage(), ...change }, now)).toThrow(/订阅/)
+      expect(() => parseClaudeNativeOAuthCatalog(initialize(), { ...usage(), ...change }, now)).toThrow(
+        /订阅/,
+      )
     },
   )
   it.each([{ rate_limits_available: false }, { rate_limits: null }, { rate_limits: {} }])(
@@ -220,7 +223,10 @@ describe('Claude own native OAuth catalog', () => {
   it('collapses an identical repeated entry but rejects a conflicting duplicate id', () => {
     const data: any = initialize()
     data.models.push({ value: 'haiku', resolvedModel: 'claude-haiku-synthetic', displayName: 'haiku' })
-    expect(parseClaudeNativeOAuthCatalog(data, usage(), now).models.map((model) => model.id)).toEqual(['sonnet', 'haiku'])
+    expect(parseClaudeNativeOAuthCatalog(data, usage(), now).models.map((model) => model.id)).toEqual([
+      'sonnet',
+      'haiku',
+    ])
     data.models.push({ value: 'haiku', resolvedModel: 'claude-other-synthetic' })
     expect(() => parseClaudeNativeOAuthCatalog(data, usage(), now)).toThrow(/重复/)
   })
@@ -235,7 +241,11 @@ describe('Claude own native OAuth catalog', () => {
   })
   it('keeps an exact native context-window suffix such as [1m] in the model id', () => {
     const data: any = initialize()
-    data.models.push({ value: 'claude-fable-synthetic[1m]', resolvedModel: 'claude-fable-synthetic', displayName: 'Fable' })
+    data.models.push({
+      value: 'claude-fable-synthetic[1m]',
+      resolvedModel: 'claude-fable-synthetic',
+      displayName: 'Fable',
+    })
     expect(parseClaudeNativeOAuthCatalog(data, usage(), now).models.map((model) => model.id)).toContain(
       'claude-fable-synthetic[1m]',
     )
@@ -287,10 +297,17 @@ describe('Claude own native OAuth catalog', () => {
     expect(error.message).not.toContain('private credential')
     expect(f.child.terminate).toHaveBeenCalledOnce()
   })
+  it('does not spawn when already cancelled', async () => {
+    const f = fixture({ stall: true })
+    await expect(f.run(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+    expect(f.backend.spawn).not.toHaveBeenCalled()
+  })
   it('cancels a stalled metadata process and confirms its full process cleanup', async () => {
     const controller = new AbortController(),
       f = fixture({ stall: true })
     const pending = f.run(controller.signal)
+    // Windows prepares the probe directory asynchronously before spawning.
+    await vi.waitFor(() => expect(f.backend.spawn).toHaveBeenCalledOnce())
     controller.abort()
     await expect(pending).rejects.toThrow(/取消/)
     expect(f.child.terminate).toHaveBeenCalledOnce()
@@ -303,17 +320,35 @@ describe('Claude own native OAuth catalog', () => {
     expect(error.message).not.toContain('private')
     expect(f.child.terminate).toHaveBeenCalledOnce()
   })
+  it('bounds simulated Claude cleanup even when the backend ignores the signal', async () => {
+    const f = fixture()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController()
+      if (ms !== 15000) queueMicrotask(() => controller.abort())
+      return controller.signal
+    })
+    try {
+      f.child.waitForExit = vi.fn(() => new Promise<boolean>(() => {}))
+      await expect(f.run()).rejects.toBeInstanceOf(ProcessCleanupUnconfirmedError)
+      expect(f.child.waitForExit).toHaveBeenCalledWith(expect.any(AbortSignal))
+    } finally {
+      timeout.mockRestore()
+    }
+  })
   it('preserves cleanup failure as a reservation-blocking error', async () => {
     const f = fixture({ cleanup: false })
     await expect(f.run()).rejects.toBeInstanceOf(ProcessCleanupUnconfirmedError)
   })
-  it('does not surface raw process errors or keep a failed child alive', async () => {
-    const f = fixture({ failDone: true })
-    const error = await f.run().catch((error) => error)
-    expect(error).toBeInstanceOf(ClaudeNativeOAuthError)
-    expect(error.message).not.toContain('private')
-    expect(f.child.terminate).toHaveBeenCalledOnce()
-  })
+  it.each([true, false])(
+    'does not surface raw process errors or keep a failed child alive, stalled write=%s',
+    async (stalledWrite) => {
+      const f = fixture({ failDone: true, stalledWrite })
+      const error = await f.run().catch((error) => error)
+      expect(error).toBeInstanceOf(ClaudeNativeOAuthError)
+      expect(error.message).not.toContain('private')
+      expect(f.child.terminate).toHaveBeenCalledOnce()
+    },
+  )
   it('rejects malformed route args before spawning any process', async () => {
     const f = fixture()
     await expect(

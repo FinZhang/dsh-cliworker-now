@@ -125,7 +125,7 @@ dsh plugin --profile desktop add dsh-cliworker-now@latest
 
 - `dsh` 命令可在 Desktop 菜单「管理 dsh 命令…」中启用；Web profile 把 `desktop` 换成 `web`。也可以在插件页「添加插件」中输入 `dsh-cliworker-now@latest`。
 - 启动 Harness 不会自动更新插件，更新时重新执行上面的命令。pnpm 11 默认等待新版本发布满 24 小时，可用 `dsh plugin --profile desktop ls dsh-cliworker-now --depth=0` 核对版本。
-- 以本地源码分支维护自定义功能时，可在设置「插件更新」中检查最新官方稳定版、合并、构建，并按需推送到 fork；冲突、存在活动任务或工作树不干净时会中止并说明原因。该页不自动重启插件。
+- 以本地源码分支维护自定义功能时，可在设置「插件更新」中检查最新官方稳定版、合并、构建，并按需推送到 fork；冲突、存在活动任务或工作树不干净时会中止并说明原因。该页不自动重启插件。仅接受 GitHub 的 SuperWheel/dsh-cliworker-now 作为 upstream；推送默认关闭，仅支持 FinZhang/dsh-cliworker-now 作为 origin 推送目标。更新前请结束账号操作、额度探测和 CLI 维护。构建前备份原有 lib 目录。构建失败且确认进程退出后恢复备份，仅在分支、提交与干净工作树均通过复核后尝试回退源码。若进程退出未确认，请按更新日志检查保留的备份和锁。
 - 备用安装包：`dsh plugin --profile desktop add https://github.com/SuperWheel/dsh-cliworker-now/releases/download/v0.9.8/dsh-cliworker-now-0.9.8.tgz`，每个 Release 附 `SHA256SUMS.txt`。
 - 安装包自带原生子对话所需的界面扩展，无需手工构建宿主；卸载插件即恢复官方界面，详见 [runtime-host](runtime-host/README.md)。
 - 卸载：`dsh plugin --profile desktop remove dsh-cliworker-now`（保留本机账号、历史会话和偏好）。

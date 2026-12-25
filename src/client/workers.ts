@@ -47,6 +47,7 @@ export type API = Pick<ClientRemote, '$stream'> & {
     | 'testCliDownloadSource'
     | 'customProviderForm'
     | 'saveCustomProvider'
+    | 'cliQuotas'
     | 'customUpdateSnapshot'
     | 'checkCustomUpdate'
     | 'startCustomUpdate'
@@ -169,7 +170,8 @@ export type API = Pick<ClientRemote, '$stream'> & {
     /** 「更新 CLI」page (src/shared/cli-management.ts); every method is absent on older Hosts. */
     /** Cached page snapshot (CliUpdateSnapshot JSON); never starts a probe. */
     cliUpdateSnapshot?: (parentId: string, signal: AbortSignal) => Promise<RemoteResult<string>>
-    /** Custom plugin update snapshot (CustomUpdateSnapshot JSON); never starts a process. */
+    cliQuotas?: (parentId: string, signal: AbortSignal) => Promise<RemoteResult<string>>
+    /** Custom plugin update snapshot (CustomUpdateSnapshot JSON); reads local Git metadata only. */
     customUpdateSnapshot?: (parentId: string, signal: AbortSignal) => Promise<RemoteResult<string>>
     /** Fetches upstream tags and refreshes the update preview; CustomUpdateSnapshot JSON. */
     checkCustomUpdate?: (parentId: string, signal: AbortSignal) => Promise<RemoteResult<string>>

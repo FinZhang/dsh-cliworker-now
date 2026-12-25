@@ -19,7 +19,7 @@ import { setLanguagePreference, t, useT, type MessageKey } from './i18n.ts'
  * `backgroundCliCheck` (「启动后在后台检查 CLI」) is being added to the shared GeneralSettings;
  * until then this local extension keeps the page typed. An older Host omits it: on by default.
  */
-type Settings = GeneralSettings & { backgroundCliCheck: boolean }
+type Settings = GeneralSettings & { backgroundCliCheck: boolean; supportsUnsafeWrites: boolean }
 
 function readSettings(raw: string): Settings {
   const next = JSON.parse(raw)
@@ -57,6 +57,7 @@ function readSettings(raw: string): Settings {
     language,
     isolatedParallelWrites,
     unsafeParallelWrites,
+    supportsUnsafeWrites: typeof next.unsafeParallelWrites === 'boolean',
     askBeforeDispatch,
     showDshSubagents,
     backgroundCliCheck,
@@ -126,6 +127,8 @@ export function GeneralSettingsPane({ api, sessionId }: { api: API; sessionId: s
   useEffect(() => {
     const controller = new AbortController()
     request.current = controller
+    setSettings(undefined)
+    setSaving(undefined)
     setLoading(true)
     setError(undefined)
     void (async () => {
@@ -143,7 +146,10 @@ export function GeneralSettingsPane({ api, sessionId }: { api: API; sessionId: s
         }
       }
     })()
-    return () => controller.abort()
+    return () => {
+      request.current?.abort()
+      request.current = undefined
+    }
   }, [service, sessionId, attempt])
 
   async function save<K extends Field>(field: K, next: Settings[K], extra?: Partial<Settings>) {
@@ -320,17 +326,21 @@ export function GeneralSettingsPane({ api, sessionId }: { api: API; sessionId: s
               <span>{t('完全并行（危险）')}</span>
               <span className="cwn-setting-description" id={unsafeParallelHintId}>
                 {t(
-                  '忽略同目录写冲突和主对话写锁，可能导致文件互相覆盖、Git 冲突、构建与测试结果污染、Worker 行为异常。开启时会把最高同时对话数设为 4。',
+                  '允许多个 Worker 直接写入同一目录，优先于隔离副本设置，合并期间仍需等待，可能导致文件互相覆盖、Git 冲突、构建与测试结果污染、Worker 行为异常。开启时会把低于 4 的最高同时对话数提高到 4。',
                 )}
               </span>
             </span>
             <Switch
               checked={settings?.unsafeParallelWrites ?? false}
               onChange={(enabled) =>
-                void save('unsafeParallelWrites', enabled, enabled ? { maxConcurrent: 4 } : undefined)
+                void save(
+                  'unsafeParallelWrites',
+                  enabled,
+                  enabled && settings && settings.maxConcurrent < 4 ? { maxConcurrent: 4 } : undefined,
+                )
               }
               label={t('完全并行（危险）')}
-              disabled={disabled}
+              disabled={disabled || !settings?.supportsUnsafeWrites}
             />
           </div>
           {feedback('unsafeParallelWrites')}

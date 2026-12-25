@@ -43,12 +43,13 @@ export async function readAccountStatus(
     const held = () => this.cleanupHeldStatus(id)
     const before = held()
     if (before) return JSON.stringify(before)
-    release = this.options?.cliMaintenance?.using(id)
     this.runtime.assertCliEnabled(id)
     if (!refresh && this.connectionCache().fresh(id, 'account')) {
       const receipt = this.connectionCache().status(id).account
       return JSON.stringify({ ...receipt.value, cache: receipt.cache })
     }
+    this.runtime.assertPluginNotUpdating?.()
+    release = this.options?.cliMaintenance?.using(id)
     const status = await this.loadSettingsAccount(id, signal, refresh)
     signal.throwIfAborted()
     const after = held()
@@ -58,9 +59,16 @@ export async function readAccountStatus(
     if (!receipt.value || !receipt.cache) throw new Error('CLI 来源已变化，请刷新重试')
     return JSON.stringify({ ...status, cache: receipt.cache })
   } catch (error) {
-    if (queriedCli) this.runtime.assertCliEnabled(queriedCli)
-    if (queriedCli && error instanceof ProcessCleanupUnconfirmedError)
+    if (queriedCli && error instanceof ProcessCleanupUnconfirmedError) {
       this.runtime.blockCatalogOnCleanup(queriedCli, error)
+      throw failure(error)
+    }
+    // Aborting an in-flight read because the CLI was disabled must not expose that abort.
+    try {
+      if (queriedCli) this.runtime.assertCliEnabled(queriedCli)
+    } catch (disabled) {
+      throw failure(disabled)
+    }
     throw failure(error)
   } finally {
     release?.()
@@ -111,6 +119,7 @@ export async function accountDesktopStart(
       host.disposed.signal.throwIfAborted()
       host.assertExecution(parent)
       host.runtime.assertCliEnabled(id)
+      host.runtime.assertPluginNotUpdating?.()
       host.runtime.assertAccountIdle(id)
     }
     authorize()
@@ -330,9 +339,11 @@ export async function saveCustomProvider(
     host.assertExecution(parent)
     release = host.options.cliMaintenance?.using(id)
     host.runtime.assertCliEnabled(id)
+    host.runtime.assertPluginNotUpdating?.()
     host.runtime.assertAccountIdle(id)
     // The account window refreshes status when it opens; wait for that read instead of refusing the save.
     await host.accounts.settleQueries(id, AbortSignal.any([control, AbortSignal.timeout(30_000)]))
+    host.runtime.assertPluginNotUpdating?.()
     releaseAccount = host.accounts.reserveCustomProvider(id)
     host.trackAccountParent(parent)
     if (!['pi', 'omp', 'opencode', 'hermes', 'zcode'].includes(id))
@@ -372,6 +383,7 @@ export async function saveCustomProvider(
       () => {
         control.throwIfAborted()
         host.runtime.assertCliEnabled(id)
+        host.runtime.assertPluginNotUpdating?.()
         host.runtime.assertAccountIdle(id)
         if (JSON.stringify(host.customProviderSource(parent.id, id)) !== JSON.stringify(source))
           throw new Error('CLI 入口已变化')
@@ -411,6 +423,7 @@ export async function deleteAccountConfiguration(
     host.assertExecution(parent)
     release = host.options.cliMaintenance?.using(id)
     host.runtime.assertCliEnabled(id)
+    host.runtime.assertPluginNotUpdating?.()
     host.runtime.assertAccountIdle(id)
     host.trackAccountParent(parent)
     // Invalidate readers before waiting for their process cleanup under the account lease.
@@ -420,6 +433,7 @@ export async function deleteAccountConfiguration(
         await host.connections?.settle(id)
         control.throwIfAborted()
         host.runtime.assertCliEnabled(id)
+        host.runtime.assertPluginNotUpdating?.()
         host.runtime.assertAccountIdle(id)
       })
       try {
@@ -460,6 +474,7 @@ export async function startAccount(
     const parent = await this.parent(parentSessionId)
     this.assertExecution(parent)
     this.runtime.assertCliEnabled(id)
+    this.runtime.assertPluginNotUpdating?.()
     this.runtime.assertAccountIdle(id)
     this.trackAccountParent(parent)
     this.invalidateSettingsDisplay(id)
@@ -477,6 +492,7 @@ export async function startAccount(
           // AccountManager has synchronously reserved the CLI. Invalidation
           // cancels reads but their process ranges can still be cleaning up.
           await this.connections?.settle(id)
+          this.runtime.assertPluginNotUpdating?.()
           this.runtime.assertAccountIdle(id)
         },
       ),

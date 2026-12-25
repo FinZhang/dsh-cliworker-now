@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { CLI_LABELS, type CliId } from '../shared/types.ts'
-import { operationMessage } from './operation-error.ts'
+import { hostText, operationMessage } from './operation-error.ts'
 import { Glyph } from './icons.tsx'
-import { t as translate, useT, type MessageKey } from './i18n.ts'
+import { t as translate, useT } from './i18n.ts'
 import { value, type API } from './workers.ts'
 
 const QUOTA_REFRESH_MS = 600000
@@ -25,6 +25,7 @@ interface QuotaCli {
   message?: string
   source?: string
   sourceAt?: number
+  retryable?: boolean
 }
 
 interface QuotaPage {
@@ -40,20 +41,40 @@ interface QuotaData {
   refresh: () => Promise<void>
 }
 
-function quotaPlanLabel(plan: string | null | undefined) {
-  if (!plan) return ''
-  const key = String(plan).toLowerCase()
-  return (
-    {
-      free: 'Free',
-      plus: 'Plus',
-      pro: 'Pro',
-      team: 'Team',
-      enterprise: 'Enterprise',
-      business: 'Business',
-      edu: 'Edu',
-    }[key] ?? String(plan)
+const plans = new Map(
+  ['Free', 'Plus', 'Pro', 'Team', 'Enterprise', 'Business', 'Edu'].map(
+    (plan) => [plan.toLowerCase(), plan] as const,
+  ),
+)
+
+function parseQuotaPage(raw: string): QuotaPage {
+  const page = JSON.parse(raw) as QuotaPage
+  const text = (value: unknown) => value == null || typeof value === 'string'
+  const time = (value: unknown) =>
+    value == null || (typeof value === 'number' && Number.isFinite(new Date(value).getTime()))
+  if (
+    !time(page?.updatedAt) ||
+    !Array.isArray(page?.clis) ||
+    !page.clis.every(
+      (cli) =>
+        cli &&
+        typeof cli.cli === 'string' &&
+        Object.hasOwn(CLI_LABELS, cli.cli) &&
+        [cli.name, cli.plan, cli.state, cli.message, cli.source].every(text) &&
+        time(cli.sourceAt) &&
+        (cli.retryable === undefined || typeof cli.retryable === 'boolean') &&
+        Array.isArray(cli.windows) &&
+        cli.windows.every(
+          (win) =>
+            win &&
+            [win.id, win.label, win.group].every(text) &&
+            Number.isFinite(win.remainingPercent) &&
+            time(win.resetsAt),
+        ),
+    )
   )
+    throw new Error(translate('额度查询失败，请稍后重试'))
+  return page
 }
 
 function formatQuotaTime(ms: number | null | undefined, options?: Intl.DateTimeFormatOptions) {
@@ -72,30 +93,39 @@ export function useQuotaData(api: API, sessionId: string): QuotaData {
   const [updatedAt, setUpdatedAt] = useState(0)
   const alive = useRef(true)
   const active = useRef<AbortController | undefined>(undefined)
-  const load = useCallback(async () => {
-    active.current?.abort()
-    const controller = new AbortController()
-    active.current = controller
-    setLoading(true)
-    setError('')
-    try {
-      if (typeof api?.cliworker?.cliQuotas !== 'function') {
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const load = useCallback(
+    async function refresh(retrying = false) {
+      clearTimeout(retry.current)
+      active.current?.abort()
+      const controller = new AbortController()
+      active.current = controller
+      setLoading(true)
+      setError('')
+      try {
+        if (typeof api?.cliworker?.cliQuotas !== 'function') {
+          if (alive.current && !controller.signal.aborted) setLoading(false)
+          return
+        }
+        const raw = value(await api.cliworker.cliQuotas(sessionId, controller.signal))
+        if (!alive.current || controller.signal.aborted) return
+        const page = parseQuotaPage(raw)
+        setData(page)
+        if (!retrying && page.clis?.some((cli) => cli.retryable))
+          retry.current = setTimeout(() => void refresh(true), 2000)
+        setUpdatedAt(Number(page?.updatedAt) || Date.now())
+      } catch (cause) {
+        if (alive.current && !controller.signal.aborted) setError(operationMessage(cause))
+      } finally {
         if (alive.current && !controller.signal.aborted) setLoading(false)
-        return
       }
-      const raw = value(await api.cliworker.cliQuotas(sessionId, controller.signal))
-      if (!alive.current || controller.signal.aborted) return
-      const page = JSON.parse(raw) as QuotaPage
-      setData(page)
-      setUpdatedAt(Number(page?.updatedAt) || Date.now())
-    } catch (cause) {
-      if (alive.current && !controller.signal.aborted) setError(operationMessage(cause))
-    } finally {
-      if (alive.current && !controller.signal.aborted) setLoading(false)
-    }
-  }, [api, sessionId])
+    },
+    [api, sessionId],
+  )
   useEffect(() => {
     alive.current = true
+    setData(undefined)
+    setUpdatedAt(0)
     void load()
     const timer = setInterval(() => {
       if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void load()
@@ -103,13 +133,18 @@ export function useQuotaData(api: API, sessionId: string): QuotaData {
     return () => {
       alive.current = false
       clearInterval(timer)
+      clearTimeout(retry.current)
       active.current?.abort()
     }
   }, [load])
   return { data, loading, error, updatedAt, refresh: load }
 }
 
-const text = (message: string) => translate(message as MessageKey)
+const text = (message: string) => hostText(message)
+export function SessionQuotaPanel({ api, sessionId }: { api: API; sessionId: string }) {
+  const quota = useQuotaData(api, sessionId)
+  return <QuotaPanel {...quota} />
+}
 
 /** Plan quota panel shown from the main header. */
 export function QuotaPanel({ data, loading, error, updatedAt, refresh }: QuotaData) {
@@ -117,7 +152,7 @@ export function QuotaPanel({ data, loading, error, updatedAt, refresh }: QuotaDa
   const cards =
     data && Array.isArray(data.clis)
       ? data.clis.map((cli, index) => {
-          const plan = quotaPlanLabel(cli.plan)
+          const plan = cli.plan && (plans.get(cli.plan.toLowerCase()) ?? cli.plan)
           const windows = Array.isArray(cli.windows) ? cli.windows : []
           const message = cli.message ? text(cli.message) : translate('暂无可用额度数据')
           return (
@@ -202,7 +237,7 @@ export function QuotaPanel({ data, loading, error, updatedAt, refresh }: QuotaDa
       {error && <div className="cwn-quota-error">{error}</div>}
       {!data && loading && <div className="cwn-quota-state">{translate('正在查询套餐额度…')}</div>}
       {data && Array.isArray(data.clis) && data.clis.length === 0 && (
-        <div className="cwn-quota-state">{translate('未检测到已安装的 CLI')}</div>
+        <div className="cwn-quota-state">{translate('暂无可用额度数据')}</div>
       )}
       {cards && cards.length > 0 && <div className="cwn-quota-list">{cards}</div>}
       <div className="cwn-quota-foot">

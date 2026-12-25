@@ -41,6 +41,7 @@ export async function launch(
   origin: RunOrigin = 'user',
   questionSessionId?: string,
 ): Promise<string> {
+  this.runtime.assertPluginNotUpdating?.()
   const proof = workerId ? undefined : this.selectionProofs.get(preference)
   this.selectionProofs.delete(preference)
   if (workerId && !preparationId)

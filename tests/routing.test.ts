@@ -209,7 +209,12 @@ async function fixture() {
   await mountNativeTools(ctx)
   const agent = {
     id: 'synthetic-parent',
-    session: { header: { cwd: '/synthetic/project' }, seq: 0, inheritedEventCount: 0, snapshotEvents: () => [] },
+    session: {
+      header: { cwd: '/synthetic/project' },
+      seq: 0,
+      inheritedEventCount: 0,
+      snapshotEvents: () => [],
+    },
     ctx: {
       get: (name: string) =>
         name === 'sandboxPolicy' ? { resolve: () => ({ mode: 'workspace-write' }) } : undefined,
@@ -234,7 +239,7 @@ async function fixture() {
     runtime: { resolveWorker, initialTransport: () => 'legacy' },
     disposed: new AbortController(),
   })
-  ;service['host'].registerTools()
+  service['host'].registerTools()
   const ask = vi.fn(async () => 'ordinary question remains available')
   ctx.tools.register(
     defineTool({
@@ -460,6 +465,46 @@ describe('native prompt/tool integration', () => {
     expect((await f.request(messages, child)).text).toContain('cliworker_start')
   })
 
+  it('lists both simulated routes and blocks catalog and start during plugin updates', async () => {
+    const f = await fixture()
+    const models = ['one/model', 'two/model'].map((id) => ({ id, label: 'model', efforts: ['low'] }))
+    const queryCatalog = vi.fn(async () => ({ catalog: { models } }))
+    const guard = vi.fn()
+    Object.assign(f.service['host'].runtime, {
+      assertPluginNotUpdating: guard,
+      assertCliEnabled: vi.fn(),
+      storage: { rolePresets: () => [] },
+    })
+    Object.assign(f.service['host'], { queryCatalog, project: () => '/SIMULATED' })
+    const catalog = () =>
+      f.ctx.tools
+        .get('cliworker_catalog')!
+        .execute({ cli: 'agy' }, { agent: f.agent, signal: f.signal } as any)
+    expect(JSON.parse((await catalog()) as string).models.map((item: { id: string }) => item.id)).toEqual(
+      models.map((item) => item.id),
+    )
+    guard.mockImplementation(() => {
+      throw new Error('插件更新')
+    })
+    await expect(catalog()).rejects.toThrow('插件更新')
+    await expect(f.start('agy')).rejects.toThrow('插件更新')
+    expect(queryCatalog).toHaveBeenCalledOnce()
+    expect(f.chooseDispatch).not.toHaveBeenCalled()
+  })
+
+  it('forwards only the simulated explicit fields from the main agent', async () => {
+    const f = await fixture()
+    await f.start('agy', { reasoning_effort: 'high', role: 'review' })
+    expect(f.chooseDispatch).toHaveBeenCalledWith(
+      f.agent,
+      expect.any(AbortSignal),
+      'antigravity',
+      f.agent,
+      undefined,
+      { effort: 'high', role: 'review' },
+    )
+  })
+
   it('resolves names read-only and forwards aliases through existing model and role selection', async () => {
     const f = await fixture()
     const resolved = await f.ctx.tools
@@ -519,7 +564,10 @@ describe('native prompt/tool integration', () => {
     await expect(f.start('agy')).rejects.toThrow('role cancelled')
     expect(f.launch).not.toHaveBeenCalled()
     for (const target of [
-      { ...f.agent, session: { header: { origin: 'subagent' }, seq: 0, inheritedEventCount: 0, snapshotEvents: () => [] } },
+      {
+        ...f.agent,
+        session: { header: { origin: 'subagent' }, seq: 0, inheritedEventCount: 0, snapshotEvents: () => [] },
+      },
       {
         ...f.agent,
         ctx: { get: (name: string) => (name === 'planMode' ? { get: () => ({ active: true }) } : undefined) },
@@ -531,7 +579,10 @@ describe('native prompt/tool integration', () => {
     // 仅可查看 now admits dispatch; the CLI runs in its native read-only mode.
     const readOnly = {
       ...f.agent,
-      ctx: { get: (name: string) => (name === 'sandboxPolicy' ? { resolve: () => ({ mode: 'read-only' }) } : undefined) },
+      ctx: {
+        get: (name: string) =>
+          name === 'sandboxPolicy' ? { resolve: () => ({ mode: 'read-only' }) } : undefined,
+      },
     }
     await expect(f.start('glm', {}, readOnly as unknown as Agent)).resolves.toBeDefined()
     expect(f.launch).toHaveBeenCalledTimes(1)
@@ -547,7 +598,13 @@ describe('native prompt/tool integration', () => {
       } as any)
     expect(result).toBe('synthetic-followup-receipt')
     expect(f.resolveWorker).toHaveBeenCalledWith(f.agent.id, undefined, '小林')
-    expect(f.followup).toHaveBeenCalledWith(f.agent.id, 'synthetic-worker', 'Synthetic next task', f.signal, 'agent')
+    expect(f.followup).toHaveBeenCalledWith(
+      f.agent.id,
+      'synthetic-worker',
+      'Synthetic next task',
+      f.signal,
+      'agent',
+    )
     expect(f.launch).not.toHaveBeenCalled()
   })
 })
@@ -616,14 +673,18 @@ describe('native DSH dispatch from this human step', () => {
       native: true,
       external: { status: 'ambiguous', candidates: ['codex'] },
     })
-    expect(targets('调用 dsh 和 frog cli 检查')).toMatchObject({ native: true, external: { status: 'unknown' } })
+    expect(targets('调用 dsh 和 frog cli 检查')).toMatchObject({
+      native: true,
+      external: { status: 'unknown' },
+    })
     expect(targets('调用 dsh 和 codex 和 agy 审查')).toMatchObject({
       native: true,
       external: { status: 'ambiguous', candidates: ['codex', 'antigravity'] },
     })
     // Same batch, separate messages: DSH plus two different external CLIs stays ambiguous.
-    expect(invocationTargets([user('调用 dsh 总结'), user('用 agy cli 检查'), user('用 codex cli 检查')]))
-      .toMatchObject({ native: true, external: { status: 'ambiguous' } })
+    expect(
+      invocationTargets([user('调用 dsh 总结'), user('用 agy cli 检查'), user('用 codex cli 检查')]),
+    ).toMatchObject({ native: true, external: { status: 'ambiguous' } })
     // Repeated DSH names are one target, not an either-or choice, and do not taint other clauses.
     expect(targets('调用 dsh 或 harness 检查')).toEqual({ native: true })
     expect(targets('调用 DSH 或 Harness 总结 README。调用 Codex 审查代码')).toMatchObject({
@@ -649,8 +710,14 @@ describe('native DSH dispatch from this human step', () => {
   })
 
   it('keeps a named sub-agent followup out of new dispatch without losing the external target', () => {
-    for (const text of ['调用 Codx CLI 和 DSH 子 Agent dsh-1 继续审查', '调用 Codex CLI 和 DSH 子 Agent dsh-1 继续审查'])
-      expect(targets(text), text).toMatchObject({ native: false, external: { status: 'resolved', cli: 'codex' } })
+    for (const text of [
+      '调用 Codx CLI 和 DSH 子 Agent dsh-1 继续审查',
+      '调用 Codex CLI 和 DSH 子 Agent dsh-1 继续审查',
+    ])
+      expect(targets(text), text).toMatchObject({
+        native: false,
+        external: { status: 'resolved', cli: 'codex' },
+      })
   })
 
   it.each([
@@ -673,7 +740,8 @@ describe('native DSH dispatch from this human step', () => {
         if (['glm', 'zhipu', '智谱'].includes(alias)) continue
         expect(targets(`调用 ${alias} 检查代码`)?.native, alias).toBe(false)
       }
-    for (const alias of DSH_NATIVE_ALIASES) expect(targets(`调用 ${alias} 检查代码`), alias).toEqual({ native: true })
+    for (const alias of DSH_NATIVE_ALIASES)
+      expect(targets(`调用 ${alias} 检查代码`), alias).toEqual({ native: true })
     // Tool selectors keep the external contract: retired Harness and unknown dsh never start.
     for (const name of ['harness', 'deepseekharness', 'DeepSeek Harness CLI'])
       expect(resolveCliName(name)).toMatchObject({ status: 'retired' })
@@ -704,7 +772,10 @@ describe('native DSH dispatch from this human step', () => {
       if (current.decision.kind !== 'enter') throw new Error('expected admitted request')
       expect(current.decision.messages).toHaveLength(2)
       expect(current.decision.messages[0]).toBe(messages[0])
-      expect(current.decision.messages[1]!.source).toEqual({ kind: 'cliworker-invocation', form: 'instructions' })
+      expect(current.decision.messages[1]!.source).toEqual({
+        kind: 'cliworker-invocation',
+        form: 'instructions',
+      })
       expect(current.prompt.tools.some((tool) => tool.name === 'ask_user_question')).toBe(true)
     }
     // The resident guidance names the same boundary.
@@ -721,7 +792,9 @@ describe('native DSH dispatch from this human step', () => {
     const current = await f.request([user('调用 dsh 帮我总结 README')])
     expect(current.prompt.tools.some((tool) => tool.name === 'subagent')).toBe(false)
     expect(current.text).toContain('没有原生子 Agent 工具 subagent')
-    expect(current.text).toContain('在「设置 → Agent 预设」中为新任务选择包含子智能体委派工具（subagent）的预设')
+    expect(current.text).toContain(
+      '在「设置 → Agent 预设」中为新任务选择包含子智能体委派工具（subagent）的预设',
+    )
     expect(current.text).toContain('「标准模式」')
     expect(current.text).toContain('不要改用 workflow、agent()、subagent_fork、cliworker_start')
     // rc.5 drops subagent at depth 0 too: the hint names that cause and forbids doing the task itself.
@@ -734,7 +807,9 @@ describe('native DSH dispatch from this human step', () => {
     const scope = createScope(f.ctx, f.agent)
     cleanup.push(() => scope.dispose())
     await scope.ctx.inject(['tools'], (ctx) => ctx.tools.restrict({ deny: ['subagent'] }))
-    expect((await f.request([user('调用 dsh 帮我总结 README')])).text).toContain('没有原生子 Agent 工具 subagent')
+    expect((await f.request([user('调用 dsh 帮我总结 README')])).text).toContain(
+      '没有原生子 Agent 工具 subagent',
+    )
     expect(f.launch).not.toHaveBeenCalled()
   })
 
@@ -795,7 +870,9 @@ describe('native DSH dispatch from this human step', () => {
     const hiddenExternal = await f.request([user('调用 dsh 和 codex 分别审查这个模块')])
     expect(hiddenExternal.text).toContain('直接调用 DSH 原生工具 subagent')
     expect(hiddenExternal.text).toContain('分别交给 DSH 原生子 Agent 与外部 CLI')
-    expect(hiddenExternal.text).toContain('Codex 执行另一项任务，但当前 Agent 本轮看不到 CLI Worker 的派遣入口')
+    expect(hiddenExternal.text).toContain(
+      'Codex 执行另一项任务，但当前 Agent 本轮看不到 CLI Worker 的派遣入口',
+    )
     expect(hiddenExternal.text).not.toContain('cli="codex"')
     expect(hiddenExternal.prompt.tools.some((tool) => tool.name === 'cliworker_start')).toBe(false)
     expect(f.chooseDispatch).not.toHaveBeenCalled()
@@ -805,7 +882,11 @@ describe('native DSH dispatch from this human step', () => {
   it('refuses ambiguous mixes and leaves discussion, rejected, cancelled and child steps without native guidance', async () => {
     const f = await fixture()
     f.exposeSubagent()
-    for (const text of ['调用 dsh 或 codex 审查', '调用 dsh 和 frog cli 检查', '调用 dsh 和 codex 和 agy 审查']) {
+    for (const text of [
+      '调用 dsh 或 codex 审查',
+      '调用 dsh 和 frog cli 检查',
+      '调用 dsh 和 codex 和 agy 审查',
+    ]) {
       const current = await f.request([user(text)])
       expect(current.text, text).toContain('本步用户的派遣目标无法确定')
       expect(current.text, text).toContain('不派遣 DSH 原生子 Agent，也不启动外部 CLI')

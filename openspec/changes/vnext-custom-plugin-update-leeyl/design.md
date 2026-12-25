@@ -8,35 +8,34 @@ Host 从插件模块自身路径向上查找 `package.json`（`name === "dsh-cli
 
 - `upstream`：官方仓库（`https://github.com/SuperWheel/dsh-cliworker-now.git`），只读 fetch，不推送。
 - `origin`：用户 fork（`https://github.com/FinZhang/dsh-cliworker-now.git`），可推送当前分支。
-- 当前分支名从 `git symbolic-ref --short -q HEAD` 获取，不写死 `custom`；分离头时禁止更新。
-- 最新版本从本地已 fetch 的稳定 tag（`vX.Y.Z`，无 prerelease）中按 semver 选最大者。不安装任意分支/tag，也不让 Client 传入 tag 或命令。
+- Host 仅接受上述 GitHub 仓库的 HTTPS 或 SSH 地址，按实际解析的 URL 校验，拒绝多地址。使用完整分支引用，分离头禁止更新。
+- 从官方远端公布的稳定版本中选择最高版本，兼容带或不带小写 v 的三段版本号。忽略预发布、构建元数据与本地同名引用。
 
-## 检查（只读）
+## 检查
 
-1. 校验仓库、远程、分支与工作树状态。
-2. `git fetch --tags upstream`。
-3. 选择最新稳定 tag；用 `git merge-base --is-ancestor` 判断是否已经合并。
-4. 若未合并，用 `git merge-tree --write-tree HEAD <tag>` 预检冲突，仅写入 Git 对象库、不触碰工作树；输出冲突文件列表。
-5. 返回快照，包含阻塞原因（工作树脏、活动 Worker、合并进行中、分离头、无 upstream、更新时间进行中）。
+1. 核对 Git 顶层目录、当前提交、分支、upstream 地址、未完成的 Git 操作、工作树与活动 Worker。
+2. 通过 ls-remote 读取官方标签，按完整标签引用抓取对象，不更新本地标签、远程跟踪分支或 FETCH_HEAD。用公布的对象 ID 解析提交，支持附注标签。
+3. 用 merge-base --is-ancestor 判断是否已合并。未合并时使用 merge-tree --write-tree --name-only --no-messages 预检。检查失败清除可更新状态，冲突预检不写工作树。
 
 ## 更新流程
 
-1. `startCustomUpdate` 先同步校验前置条件；不满足直接抛错。
-2. 记下操作状态并立即返回，后台任务继续执行；Client 轮询快照读取进度。
-3. 重新 fetch、重算最新 tag；已是最新时以成功状态结束。
-4. 用 `git merge --no-edit <tag>` 合并。非零退出时读取 `git diff --name-only --diff-filter=U` 收集冲突文件，执行 `git merge --abort`，状态置为 `conflict` 并结束。
-5. 合并成功后运行 `node scripts/build.mjs`（10 分钟超时）。构建失败保留已完成的合并供用户处理，状态置为 `failed` 并带日志尾部。
-6. 若用户勾选推送，在构建成功后运行 `git push origin <当前分支>`；推送失败只记 `pushError`，不把已完成的本地更新记为失败。
-7. 成功状态提示「完全退出并重新启动 DSH 后生效」；Host/Client 都不自动重启或重载插件。
+1. 同一管理器串行检查和启动。在 Git 工作目录元数据下原子创建 cliworker-update.lock 目录，避免多个实例同时更新。启动需通过主会话执行权限校验。Host 拒绝新 Worker、隔离副本写回和丢弃、账号终端和探测、CLI 维护及额度探测，已缓存的状态仍可读取。上述操作进行时同样禁止启动插件更新，启动前取消生效，受理后独立执行。
+2. 再次获取最新官方版本并复核原分支、提交、工作树和活动任务。已合并时不构建、不推送。
+3. 按提交 ID 合并，允许快进，禁止自动暂存与覆盖忽略文件。合并失败只在分支、原提交、MERGE_HEAD 均匹配时尝试中止，报告冲突路径与清理结果。
+4. 校验快进目标或双亲后将已有 lib 目录重命名至当前 Git 元数据目录下的 cliworker-lib-<操作 ID>，用 process.execPath 运行 scripts/build.mjs（Electron 使用 ELECTRON_RUN_AS_NODE=1，10 分钟）。首次和后续构建均须生成普通文件完成标记并核实 lib 为真实目录。原先无 lib 时，确认进程退出后移走失败产物；原先有 lib 时才需恢复备份。构建失败或超时仅在仍处于本次合并结果且工作树干净、无活动任务时执行 reset --keep，复核回退结果。合并后校验异常也走受保护回退。构建失败且确认进程退出后恢复原 lib，若退出未确认则保留备份与锁，不替换目录。
+5. 推送默认关闭。明确开启后，核验 origin 的全部推送地址和当前仓库状态，仅将构建提交推至当前分支完整引用，不跟随标签或递归推送子模块。推送失败单独提示。
+6. 成功提示完全退出并重启 DSH。插件不会自动重启或重载。
 
 ## 进程与安全
 
-- 复用 `executeCliOperation`（`src/host/cli-management/executor.ts`）的进程范围与超时/终止管理，参数全部为数组，不经过 shell。
-- 子进程环境为 Host 完整环境加 `GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=Never`，避免 host 内等待终端输入。
-- 日志通过 `outputTail` 风格的截断保留最近内容，最多约 16 KB，不持久化、不写入仓库。
-- 更新时必须无活动 CLI Worker 任务（`host.runtime.hasActiveCliWork()`），并保留“同目录写任务”原有机制不受影响。
-- Host 生命周期结束时通过 AbortSignal 终止进行中的进程并等待其退出。
+- Git 查询独立读取 stdout 和 stderr，前者作为机器协议原文，后者仅用于脱敏诊断。merge-tree 与 diff 的路径用 NUL 分隔。写操作复用 executeCliOperation，以参数数组执行。去除继承的 GIT\_ 环境变量，禁用替换对象、交互提示和可选锁。信任本机 Git 配置、凭证工具、仓库脚本和官方发布者，不提供构建沙箱或签名验证。
+- 元数据每个通道上限 1 MiB，构建等命令只保留脱敏日志尾部（最多 16384 个 UTF-16 代码单元）。进程退出未确认时停止进一步仓库操作并保留更新锁。异常退出残锁须人工核实后处理。
+- Host 退出时取消并等待在途命令和更新，合并中止和构建回退另设清理时限。
 
 ## Client 交互
 
-设置对话框左栏新增「插件更新」入口，页面内展示当前版本、最新官方版本、更新状态与日志。检查与启动按钮在请求/运行中禁用，防止重复点击；旧 Host 缺少 Remote 时显示「当前 Host 版本不支持插件更新」。
+「插件更新」页打开时自动检查，运行中每 700 ms 尝试一次快照请求，同一时间最多一个轮询请求。页面卸载或会话切换会取消请求。缺少 Remote 时显示旧 Host 提示；预检冲突、检查失败或阻塞时禁用更新。
+
+## 更新期间的探测与故障恢复
+
+CLI 安装维护写锁由 isHeld 查询，探测读租约由 hasReaders 查询。开始更新前分别检查两者。更新准入与运行期间，在启动探测前以及读租约获取处同步拒绝新读取。连接页可返回缓存，Git 状态检查与构建不获取 CLI 读租约。若冲突枚举进程清理未确认，保留锁和现场，禁止继续运行 merge --abort。账号读取期间禁用 CLI 时，仍以统一 RemoteError 返回禁用原因。

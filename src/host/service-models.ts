@@ -44,6 +44,7 @@ export async function readAccountBinding(
   this: ServiceContext,
   ...args: Parameters<typeof readCliAccountBinding>
 ) {
+  this.runtime.assertPluginNotUpdating?.()
   const release = this.options?.cliMaintenance?.using(args[0])
   // A dispatch or settings read the user asked for may ask the keychain again; background scopes stay background.
   try {
@@ -60,6 +61,7 @@ export async function queryCatalog(this: ServiceContext, ...args: CatalogRequest
   const [cli, backend, config, project, caller, expected] = args
   const signal = AbortSignal.any([caller, this.disposed.signal])
   signal.throwIfAborted()
+  this.runtime.assertPluginNotUpdating?.()
   const release = this.options?.cliMaintenance?.using(args[0])
   try {
     return await explicitCredentialRead(() =>
@@ -164,6 +166,7 @@ export async function busyAccountCatalog(this: ServiceContext, busy: unknown, ..
 }
 
 export async function authorizeChoice(this: ServiceContext, ...args: SelectionRequest) {
+  this.runtime.assertPluginNotUpdating?.()
   const release = this.options?.cliMaintenance?.using(cliOf(args[0]))
   try {
     return await this.querySelection(...args)
@@ -228,12 +231,14 @@ export async function catalogForWorker(
   let queriedCli: CliId | undefined
   let release: (() => void) | undefined
   try {
+    host.runtime.assertPluginNotUpdating?.()
     const agent = await host.parent(parentSessionId)
     const control = AbortSignal.any([signal, host.disposed.signal])
     control.throwIfAborted()
     const worker = host.runtime.get(agent.id, workerId)
     const cli = cliOf(worker.preference)
     queriedCli = cli
+    host.runtime.assertPluginNotUpdating?.()
     release = host.options?.cliMaintenance?.using(cli)
     host.runtime.assertCliEnabled(cli)
     host.settingsCatalogs ??= new SettingsCatalogCache(host.runtime.storage.directory)
@@ -303,8 +308,10 @@ export async function settingsCatalog(
   try {
     const id = validate.enum(CLI_IDS).parse(cli)
     queriedCli = id
+    this.runtime.assertPluginNotUpdating?.()
     const parent = await this.parent(parentSessionId)
     const control = AbortSignal.any([signal, this.disposed.signal])
+    this.runtime.assertPluginNotUpdating?.()
     release = this.options?.cliMaintenance?.using(id)
     this.runtime.assertCliEnabled(id)
     const { catalog, binding } = await this.loadSettingsCatalog(id, control, refresh)

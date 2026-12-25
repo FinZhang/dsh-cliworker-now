@@ -36,9 +36,10 @@ export async function startCustomUpdate(
   signal: AbortSignal,
 ): Promise<string> {
   try {
-    await host.parent(parentSessionId)
+    const parent = await host.parent(parentSessionId)
     signal.throwIfAborted()
-    return JSON.stringify(await host.pluginUpdates.start(push === true))
+    host.assertExecution(parent)
+    return JSON.stringify(await host.pluginUpdates.start(push === true, signal))
   } catch (error) {
     throw failure(error)
   }

@@ -70,6 +70,7 @@ export async function startCliOperation(
       if (check.problem) throw new Error(`LOCATION_INVALID：${check.message}`)
     }
     signal.throwIfAborted()
+    host.runtime.assertPluginNotUpdating?.()
     return JSON.stringify(
       host.cliManagement.start(
         id,
@@ -94,6 +95,7 @@ export async function updateAllClis(
     const parent = await host.parent(parentSessionId)
     host.assertExecution(parent)
     signal.throwIfAborted()
+    host.runtime.assertPluginNotUpdating?.()
     return JSON.stringify(host.cliManagement.updateAll(validate.string().min(1).max(256).parse(requestId)))
   } catch (error) {
     throw failure(error)

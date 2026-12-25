@@ -1,18 +1,24 @@
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, open, lstat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { CLI_IDS, CLI_LABELS, type CliId } from '../shared/types.ts'
+import { CLI_LABELS, type CliId } from '../shared/types.ts'
 import { captureCliMetadata, resolveCliExecutable } from './adapters.ts'
 import { agyBackgroundEnvironment } from './agy-background-environment.ts'
 import { claudeNativeSettingsArguments, readClaudeOwnRoute } from './claude-own-route.ts'
 import { ClaudeNativeOAuthError, discoverClaudeNativeOAuth } from './claude-native-oauth.ts'
-import { ProcessCleanupUnconfirmedError, type ProcessBackend, type RuntimeConfig } from './process.ts'
+import { bounded } from './cli-management/versions.ts'
+import {
+  METADATA_EXIT_GRACE_MS,
+  ProcessCleanupUnconfirmedError,
+  type ProcessBackend,
+  type RuntimeConfig,
+} from './process.ts'
 import { spawnProbe } from './probe-process.ts'
 import { failure } from './service-errors.ts'
 import type { ServiceContext } from './service-context.ts'
 
-const record = (value: unknown): value is Record<string, any> =>
+const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 const isRecord = record
 
@@ -33,6 +39,7 @@ interface QuotaResult {
   message?: string
   source?: string
   sourceAt?: number
+  retryable?: boolean
 }
 
 interface CliQuotaResult extends QuotaResult {
@@ -72,17 +79,20 @@ function normalizeClaudeQuota(usage: unknown): QuotaResult {
   return { state: 'ok', plan, windows }
 }
 
-function codexQuotaWindowLabel(minutes: unknown): string {
+function codexQuotaWindowLabel(duration: unknown): string {
+  const minutes = typeof duration === 'number' && duration > 0 ? Math.max(1, Math.round(duration)) : undefined
   if (minutes === 300) return '5 小时'
   if (minutes === 1440) return '24 小时'
   if (minutes === 10080) return '7 天'
   if (minutes === 43200) return '30 天'
-  if (typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0)
-    return minutes % 1440 === 0 ? `${minutes / 1440} 天` : `${Math.round(minutes / 60)} 小时`
+  if (typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0) {
+    if (minutes % 60 !== 0) return `${minutes} 分钟`
+    return minutes % 1440 === 0 ? `${minutes / 1440} 天` : `${minutes / 60} 小时`
+  }
   return '限额'
 }
 
-function normalizeCodexQuota(result: unknown): QuotaResult {
+export function normalizeCodexQuota(result: unknown): QuotaResult {
   if (!record(result))
     return { state: 'unavailable', plan: null, windows: [], message: 'Codex 当前账号未返回额度数据' }
   const main = record(result.rateLimits) ? result.rateLimits : null
@@ -92,8 +102,6 @@ function normalizeCodexQuota(result: unknown): QuotaResult {
   const addSnapshot = (snapshot: unknown, fallbackId: string) => {
     if (!record(snapshot)) return
     const limitId = typeof snapshot.limitId === 'string' ? snapshot.limitId : fallbackId || 'main'
-    if (seen.has(limitId)) return
-    seen.add(limitId)
     const group =
       typeof snapshot.limitName === 'string'
         ? snapshot.limitName
@@ -111,7 +119,9 @@ function normalizeCodexQuota(result: unknown): QuotaResult {
           : typeof entry.used_percent === 'number'
             ? entry.used_percent
             : NaN
-      if (!Number.isFinite(used)) continue
+      const id = `${limitId}-${kind}`
+      if (!Number.isFinite(used) || seen.has(id)) continue
+      seen.add(id)
       const minutes =
         typeof entry.windowDurationMins === 'number'
           ? entry.windowDurationMins
@@ -125,7 +135,7 @@ function normalizeCodexQuota(result: unknown): QuotaResult {
             ? entry.resets_at
             : NaN
       windows.push({
-        id: `${limitId}-${kind}`,
+        id,
         label: codexQuotaWindowLabel(minutes),
         ...(group ? { group } : {}),
         remainingPercent: Math.max(0, Math.min(100, 100 - used)),
@@ -220,7 +230,6 @@ async function readCodexRateLimits(
 ): Promise<unknown> {
   signal.throwIfAborted()
   const limit = 2 * 1024 * 1024
-  const control = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
   const child = await spawnProbe(backend, {
     argv: [executable, 'app-server', '--stdio'],
     cwd,
@@ -230,7 +239,7 @@ async function readCodexRateLimits(
       stderr: 'pipe',
     },
     graceMs: config.graceMs,
-    signal: control,
+    signal,
   })
   void child.done.catch(() => undefined)
   let bytes = 0
@@ -252,7 +261,7 @@ async function readCodexRateLimits(
   })()
   void stderr.catch(() => undefined)
   const stdout = (async () => {
-    if (!child.stdout) return undefined
+    if (!child.stdout) throw new Error('Missing Codex quota stream')
     const decoder = new StringDecoder('utf8')
     let pending = '',
       initialized = false
@@ -270,24 +279,31 @@ async function readCodexRateLimits(
         }
         if (!isRecord(response)) continue
         if (response.id === 1 && !initialized) {
-          if (response.error || !isRecord(response.result)) return undefined
+          if (response.error || !isRecord(response.result)) throw new Error('Codex initialization failed')
           initialized = true
           await write({ method: 'initialized', params: {} })
           await write({ id: 2, method: 'account/rateLimits/read', params: {} })
-        } else if (response.id === 2 && initialized) return response.error ? undefined : response.result
+        } else if (response.id === 2 && initialized) {
+          if (response.error || (response.result !== null && !isRecord(response.result)))
+            throw new Error('Codex quota request failed')
+          return response.result
+        }
       }
     }
+    throw new Error('Codex quota stream ended before response')
   })()
   void stdout.catch(() => undefined)
   let cancel: () => void = () => undefined
   const cancelled = new Promise<never>((_, reject) => {
     cancel = () => reject(new Error('Codex quota lookup cancelled'))
-    control.addEventListener('abort', cancel, { once: true })
-    if (control.aborted) cancel()
+    signal.addEventListener('abort', cancel, { once: true })
+    if (signal.aborted) cancel()
   })
   const failed = new Promise<never>((_, reject) => {
     void stderr.catch(reject)
-    void child.done.catch(reject)
+    void child.done.then((outcome) => {
+      if (outcome.exitCode !== 0) reject(new Error('Codex quota process failed'))
+    }, reject)
   })
   try {
     await Promise.race([
@@ -308,22 +324,26 @@ async function readCodexRateLimits(
         },
       }),
       cancelled,
+      failed,
     ])
     return await Promise.race([stdout, cancelled, failed])
-  } catch {
-    signal.throwIfAborted()
-    return undefined
   } finally {
-    control.removeEventListener('abort', cancel)
+    signal.removeEventListener('abort', cancel)
     let exited = false
     try {
       child.terminate()
-      exited = await child.waitForExit()
+      const cleanup = AbortSignal.timeout(config.graceMs + METADATA_EXIT_GRACE_MS)
+      exited = await bounded(child.waitForExit(cleanup), cleanup)
     } catch {
       throw new ProcessCleanupUnconfirmedError()
     }
     if (!exited) throw new ProcessCleanupUnconfirmedError()
-    await Promise.allSettled([stdout, stderr, child.done])
+    await bounded(
+      Promise.allSettled([stdout, stderr, child.done]),
+      AbortSignal.timeout(METADATA_EXIT_GRACE_MS),
+    ).catch(() => {
+      throw new ProcessCleanupUnconfirmedError()
+    })
     child.stdin?.removeListener('error', inputError)
   }
 }
@@ -340,12 +360,42 @@ async function readCodexQuota(
 }
 
 const CLAUDE_DESKTOP_QUOTA_MAX_AGE_MS = 24 * 60 * 60 * 1000
-async function readClaudeDesktopQuota(signal: AbortSignal): Promise<QuotaResult | null> {
+async function readQuotaFile(file: string, signal: AbortSignal): Promise<unknown> {
+  const limit = 4 * 1024 * 1024
+  const info = await lstat(file)
+  if (!info.isFile() || info.size > limit) return
+  const handle = await open(file, 'r')
+  try {
+    const current = await handle.stat()
+    if (current.ino !== info.ino || current.dev !== info.dev || !current.isFile() || current.size > limit)
+      return
+    const buffer = Buffer.alloc(current.size)
+    let offset = 0
+    while (offset < buffer.length) {
+      signal.throwIfAborted()
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, null)
+      if (!bytesRead) return
+      offset += bytesRead
+    }
+    return JSON.parse(buffer.toString('utf8'))
+  } finally {
+    await handle.close()
+  }
+}
+export async function readClaudeDesktopQuota(
+  signal: AbortSignal,
+  home = homedir(),
+  platform = process.platform,
+): Promise<QuotaResult | null> {
   signal.throwIfAborted()
-  const home = homedir()
   const localAppData = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local')
   const appData = process.env.APPDATA || join(home, 'AppData', 'Roaming')
   const candidates = [
+    ...(platform === 'darwin'
+      ? [join(home, 'Library', 'Application Support', 'Claude', 'plan-usage-history.json')]
+      : platform === 'linux'
+        ? [join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'Claude', 'plan-usage-history.json')]
+        : []),
     join(localAppData, 'Claude', 'plan-usage-history.json'),
     join(appData, 'Claude', 'plan-usage-history.json'),
   ]
@@ -354,7 +404,9 @@ async function readClaudeDesktopQuota(signal: AbortSignal): Promise<QuotaResult 
       if (entry.isDirectory())
         candidates.push(join(localAppData, 'Claude-Data', entry.name, 'plan-usage-history.json'))
     }
-  } catch {}
+  } catch {
+    /* Optional Desktop cache may not exist. */
+  }
   try {
     for (const entry of await readdir(join(localAppData, 'Packages'), { withFileTypes: true })) {
       if (entry.isDirectory() && /^Claude_/i.test(entry.name))
@@ -370,25 +422,32 @@ async function readClaudeDesktopQuota(signal: AbortSignal): Promise<QuotaResult 
           ),
         )
     }
-  } catch {}
+  } catch {
+    /* Optional Desktop cache may not exist. */
+  }
   let organizationUuid: string | null = null
   try {
-    const config: unknown = JSON.parse(await readFile(join(home, '.claude.json'), 'utf8'))
+    const config = await readQuotaFile(
+      join(process.env.CLAUDE_CONFIG_DIR?.trim() || home, '.claude.json'),
+      signal,
+    )
     if (
       record(config) &&
       record(config.oauthAccount) &&
       typeof config.oauthAccount.organizationUuid === 'string'
     )
       organizationUuid = config.oauthAccount.organizationUuid
-  } catch {}
-  let latest: { t: number; u: Record<string, any> } | null = null
+  } catch {
+    /* Optional Desktop cache may not exist. */
+  }
+  if (!organizationUuid?.trim()) return null
+  const now = Date.now()
+  let latest: { t: number; u: Record<string, unknown> } | null = null
   for (const file of candidates) {
     signal.throwIfAborted()
     let data: unknown
     try {
-      const info = await stat(file)
-      if (!info.isFile()) continue
-      data = JSON.parse(await readFile(file, 'utf8'))
+      data = await readQuotaFile(file, signal)
     } catch {
       continue
     }
@@ -396,11 +455,17 @@ async function readClaudeDesktopQuota(signal: AbortSignal): Promise<QuotaResult 
     for (const sample of data.samples) {
       if (!record(sample) || typeof sample.t !== 'number' || !Number.isFinite(sample.t) || !record(sample.u))
         continue
-      if (organizationUuid && typeof sample.org === 'string' && sample.org !== organizationUuid) continue
+      if (
+        sample.org !== organizationUuid ||
+        sample.t > now ||
+        now - sample.t > CLAUDE_DESKTOP_QUOTA_MAX_AGE_MS
+      )
+        continue
+      if (![sample.u.fh, sample.u.sd].some(Number.isFinite)) continue
       if (!latest || sample.t > latest.t) latest = { t: sample.t, u: sample.u }
     }
   }
-  if (!latest || Date.now() - latest.t > CLAUDE_DESKTOP_QUOTA_MAX_AGE_MS) return null
+  if (!latest) return null
   const remaining = (value: unknown) =>
     typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, 100 - value)) : null
   const windows: QuotaWindow[] = []
@@ -428,7 +493,8 @@ async function readClaudeQuota(
       windows: [],
       message: 'Claude 当前使用自定义 API 或代理，无法查询套餐额度',
     }
-  const desktopFallback = async () => readClaudeDesktopQuota(AbortSignal.timeout(2000)).catch(() => null)
+  const desktopFallback = async () =>
+    readClaudeDesktopQuota(AbortSignal.any([signal, AbortSignal.timeout(2000)])).catch(() => null)
   let usage: unknown
   try {
     usage = await discoverClaudeNativeOAuth(
@@ -441,9 +507,9 @@ async function readClaudeQuota(
       { usageOnly: true },
     )
   } catch (error) {
+    if (signal.aborted || error instanceof ProcessCleanupUnconfirmedError) throw error
     const fallback = await desktopFallback()
     if (fallback) return fallback
-    if (signal.aborted) throw error
     if (error instanceof ClaudeNativeOAuthError)
       return {
         state: 'unavailable',
@@ -480,40 +546,46 @@ export async function cliQuotas(
 ): Promise<string> {
   try {
     await host.parent(parentSessionId)
-    signal.throwIfAborted()
+    const lifetime = AbortSignal.any([signal, host.disposed.signal])
+    lifetime.throwIfAborted()
     const cwd = host.machineDirectory()
+    const enabled = host.runtime.storage.cliSettings().enabled
+    const supported = ['antigravity', 'codex', 'claude'] as const
     const entries = await Promise.all(
-      CLI_IDS.map(async (cli): Promise<CliQuotaResult | null> => {
+      supported.map(async (cli): Promise<CliQuotaResult | null> => {
         const base = { cli, name: CLI_LABELS[cli] ?? cli }
-        const control = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
-        let executable: string
+        const control = AbortSignal.any([lifetime, AbortSignal.timeout(15_000)])
+        if (!enabled[cli]) return null
+        const busy = (): CliQuotaResult => ({
+          ...base,
+          state: 'error',
+          plan: null,
+          windows: [],
+          message: '额度查询暂时繁忙，请稍后重试',
+          retryable: true,
+        })
+        if (host.runtime.catalogCleanupMessage(cli))
+          return { ...base, state: 'error', plan: null, windows: [], message: 'CLI 进程尚未退出，请稍后重试' }
+        if (
+          host.accounts.isBusy(cli) ||
+          host.accounts.hasActiveQuery(cli) ||
+          host.runtime.quotaQueries.has(cli) ||
+          host.pluginUpdates?.updating
+        )
+          return busy()
+        let release: (() => void) | undefined
+        host.runtime.quotaQueries.add(cli)
         try {
-          executable = await resolveCliExecutable(cli, host.backend, host.options, control, {
+          host.runtime.assertCliEnabled(cli)
+          release = host.options.cliMaintenance?.using(cli)
+          const executable = await resolveCliExecutable(cli, host.backend, host.options, control, {
             readOnly: true,
           })
-        } catch (error) {
-          if (signal.aborted) throw error
-          if (error instanceof ProcessCleanupUnconfirmedError)
-            return {
-              ...base,
-              state: 'error',
-              plan: null,
-              windows: [],
-              message: 'CLI 进程尚未退出，请稍后重试',
-            }
-          return null
-        }
-        if (!executable) return null
-        if (!['antigravity', 'codex', 'claude'].includes(cli))
-          return {
-            ...base,
-            state: 'unsupported',
-            plan: null,
-            windows: [],
-            message: '暂不支持查询此 CLI 的套餐额度',
-          }
-        try {
+          control.throwIfAborted()
+          if (!executable) return null
+          if (host.accounts.isBusy(cli) || host.accounts.hasActiveQuery(cli)) return busy()
           const result = await readCliQuota(host, cli, executable, cwd, control)
+          control.throwIfAborted()
           return {
             ...base,
             plan: result.plan ?? null,
@@ -524,7 +596,8 @@ export async function cliQuotas(
             ...(result.sourceAt ? { sourceAt: result.sourceAt } : {}),
           }
         } catch (error) {
-          if (signal.aborted) throw error
+          if (error instanceof ProcessCleanupUnconfirmedError) host.runtime.blockCatalogOnCleanup(cli, error)
+          if (lifetime.aborted) return null
           return {
             ...base,
             state: 'error',
@@ -535,9 +608,13 @@ export async function cliQuotas(
                 ? 'CLI 进程尚未退出，请稍后重试'
                 : '额度查询失败，请稍后重试',
           }
+        } finally {
+          release?.()
+          host.runtime.quotaQueries.delete(cli)
         }
       }),
     )
+    lifetime.throwIfAborted()
     const clis = entries.filter((entry): entry is CliQuotaResult => entry !== null)
     return JSON.stringify({ updatedAt: Date.now(), clis })
   } catch (error) {

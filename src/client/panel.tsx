@@ -34,7 +34,7 @@ import { CopyText } from './copy-text.tsx'
 import { BrandIcon, DshIcon, Glyph } from './icons.tsx'
 import { WorkerModelMenu } from './worker-model-menu.tsx'
 import { SettingsDialog } from './settings-dialog.tsx'
-import { QuotaPanel, useQuotaData } from './quota-panel.tsx'
+import { SessionQuotaPanel } from './quota-panel.tsx'
 import { RenameDialog, RenameWorker } from './rename-worker.tsx'
 import { WorkerCard, type WorkerManagementAction } from './worker-card.tsx'
 import { RUNNING_MESSAGE_LABELS } from '../shared/running-message.ts'
@@ -185,7 +185,7 @@ function SessionPanel({
   const [settingsCli, setSettingsCli] = useState<CliId>()
   const [settings, setSettings] = useState(false)
   const [quotaOpen, setQuotaOpen] = useState(false)
-  const quota = useQuotaData(api, sessionId)
+  const supportsQuota = typeof api.cliworker.cliQuotas === 'function'
   const [renaming, setRenaming] = useState<
     { worker: Worker; mode: 'name' | 'title' } | { child: DshSubagent }
   >()
@@ -597,19 +597,21 @@ function SessionPanel({
                 <small>NOW</small>
               </h2>
             </div>
-            <Tooltip label={t(quotaOpen ? '收起套餐额度' : '查看套餐额度')} side="bottom" portal>
-              <Button
-                type="button"
-                variant="ghost"
-                size="md"
-                className="cwn-quota-button"
-                aria-label={t(quotaOpen ? '收起套餐额度' : '查看套餐额度')}
-                aria-expanded={quotaOpen}
-                onClick={() => setQuotaOpen((open) => !open)}
-              >
-                <Glyph name="quota" />
-              </Button>
-            </Tooltip>
+            {supportsQuota && (
+              <Tooltip label={t(quotaOpen ? '收起套餐额度' : '查看套餐额度')} side="bottom" portal>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="md"
+                  className="cwn-quota-button"
+                  aria-label={t(quotaOpen ? '收起套餐额度' : '查看套餐额度')}
+                  aria-expanded={quotaOpen}
+                  onClick={() => setQuotaOpen((open) => !open)}
+                >
+                  <Glyph name="quota" />
+                </Button>
+              </Tooltip>
+            )}
             <Tooltip label={t('默认设置')} side="bottom" portal>
               <Button
                 type="button"
@@ -629,7 +631,9 @@ function SessionPanel({
           </>
         )}
       </header>
-      {!selected && !dshChild && quotaOpen && <QuotaPanel {...quota} />}
+      {visible && supportsQuota && !selected && !dshChild && quotaOpen && (
+        <SessionQuotaPanel key={sessionId} api={api} sessionId={sessionId} />
+      )}
       {selected && worker && !retired && !running && (resumeBlocked || startingNew) && (
         <div className="cwn-resume-banner" role="status" aria-label={t('对话状态')}>
           <span>

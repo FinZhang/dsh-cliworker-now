@@ -8,7 +8,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { CustomUpdateBlocked, CustomUpdateOperation, CustomUpdateStep } from '../shared/custom-update.ts'
 import { useCustomUpdateData } from './custom-update-data.ts'
-import { formatLocale, t, useT } from './i18n.ts'
+import { formatLocale, t, useT, uiLanguage } from './i18n.ts'
 import { hostText } from './operation-error.ts'
 import type { API } from './workers.ts'
 
@@ -17,7 +17,7 @@ function blockedLabel(reason: CustomUpdateBlocked): string {
     case 'no-repo':
       return t('未找到插件源码仓库')
     case 'no-upstream':
-      return t('仓库没有 upstream 远程')
+      return t('未配置可信的官方 upstream 远程')
     case 'detached':
       return t('当前处于分离头状态')
     case 'merge-in-progress':
@@ -114,10 +114,20 @@ export function CustomUpdatePane({ api, sessionId }: { api: API; sessionId: stri
   const updating = data.pending === 'update' || operation?.phase === 'running'
   const checking = data.pending === 'check' || (data.loading && !snapshot)
   const blocked = snapshot?.blocked ?? []
-  const canCheck = !!snapshot?.repoAvailable && !checking && !updating && data.pending === undefined
+  const reasons = blocked.filter((reason) => reason !== 'busy' || !(updating || checking))
+  const canCheck =
+    !!snapshot?.repoAvailable &&
+    !blocked.includes('no-upstream') &&
+    !blocked.includes('busy') &&
+    !checking &&
+    !updating &&
+    data.pending === undefined
   const canStart =
     !!snapshot?.repoAvailable &&
     snapshot.updateAvailable &&
+    !snapshot.error &&
+    !data.error &&
+    !snapshot.conflictFiles.length &&
     !blocked.length &&
     !checking &&
     !updating &&
@@ -168,9 +178,11 @@ export function CustomUpdatePane({ api, sessionId }: { api: API; sessionId: stri
               {updating ? t('正在更新…') : t('更新插件')}
             </Button>
           </div>
-          {data.error && (
-            <p className="cwn-update-page-error" role="alert">
-              {hostText(data.error)}
+          {reasons.length > 0 && (
+            <p className="cwn-update-page-error" role="status">
+              {t('现在不能更新插件：{reasons}', {
+                reasons: reasons.map(blockedLabel).join(uiLanguage() === 'en' ? ', ' : '、'),
+              })}
             </p>
           )}
         </div>
@@ -213,13 +225,18 @@ export function CustomUpdatePane({ api, sessionId }: { api: API; sessionId: stri
     )
 
   const conflictFiles = snapshot.conflictFiles
-  const statusText = snapshot.checked
-    ? snapshot.updateAvailable
-      ? t('可更新到 {tag}', { tag: snapshot.latestTag ?? '' })
-      : snapshot.latestTag
-        ? t('已是最新官方版本 {tag}', { tag: snapshot.latestTag })
-        : t('没有找到官方版本标签')
-    : t('尚未检查')
+  const statusText =
+    operation?.phase === 'conflict' && !snapshot.checked
+      ? t('合并冲突')
+      : operation?.phase === 'failed' && !snapshot.updateAvailable && !operation.restartRequired
+        ? t('更新失败')
+        : snapshot.checked
+          ? snapshot.updateAvailable
+            ? t('可更新到 {tag}', { tag: snapshot.latestTag ?? '' })
+            : snapshot.latestTag
+              ? t('已是最新官方版本 {tag}', { tag: snapshot.latestTag })
+              : t('没有找到官方版本标签')
+          : t('尚未检查')
 
   return (
     <div className="cwn-settings-pane cwn-update-page" aria-label={t('插件更新')}>
@@ -242,7 +259,9 @@ export function CustomUpdatePane({ api, sessionId }: { api: API; sessionId: stri
           </div>
           <div className="cwn-plugin-update-fact">
             <span className="cwn-plugin-update-key">{t('当前分支')}</span>
-            <span className="cwn-plugin-update-value">{snapshot.branch || t('分离头状态')}</span>
+            <span className="cwn-plugin-update-value">
+              {snapshot.branch || (blocked.includes('detached') ? t('分离头状态') : '—')}
+            </span>
           </div>
           <div className="cwn-plugin-update-fact">
             <span className="cwn-plugin-update-key">{t('最新官方版本')}</span>
@@ -266,13 +285,6 @@ export function CustomUpdatePane({ api, sessionId }: { api: API; sessionId: stri
           )}
         </div>
         {conflictFiles.length > 0 && <ConflictFiles files={conflictFiles} />}
-        {blocked.length > 0 && (
-          <p className="cwn-update-note">
-            {t('现在不能更新插件：{reasons}', {
-              reasons: blocked.map(blockedLabel).join('、'),
-            })}
-          </p>
-        )}
       </section>
       {snapshot.repoAvailable && (
         <section className="cwn-settings-section">
@@ -303,14 +315,21 @@ export function CustomUpdatePane({ api, sessionId }: { api: API; sessionId: stri
             <h3>{t('更新进度')}</h3>
           </div>
           <OperationStatus operation={operation} />
-          {operation.conflictFiles.length > 0 && <ConflictFiles files={operation.conflictFiles} />}
+          {!conflictFiles.length && operation.conflictFiles.length > 0 && (
+            <ConflictFiles files={operation.conflictFiles} />
+          )}
+          {operation.pushed && (
+            <div role="status" className="cwn-update-line">
+              {t('已推送到 origin')}
+            </div>
+          )}
           {operation.pushError && (
             <div className="cwn-update-line" data-tone="error" role="status">
               <span>{hostText(operation.pushError)}</span>
             </div>
           )}
           {operation.log && (
-            <pre className="cwn-update-log" aria-label={t('更新日志')}>
+            <pre className="cwn-update-log cwn-plugin-update-log" aria-label={t('更新日志')}>
               {operation.log}
             </pre>
           )}

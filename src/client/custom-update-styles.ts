@@ -9,6 +9,6 @@ export const customUpdateStyles = `
 .cwn-plugin-update-block{display:flex;flex-direction:column;gap:6px;margin:4px 0 0}
 .cwn-plugin-update-files{margin:0}
 .cwn-plugin-update-files code{font-family:var(--cwn-update-mono);font-size:12px;line-height:18px;overflow-wrap:anywhere}
-.cwn-update-log{margin-top:8px}
+.cwn-update-log.cwn-plugin-update-log{margin-top:8px}
 @media(max-width:640px){.cwn-plugin-update-fact{flex-direction:column;gap:2px}.cwn-plugin-update-key{flex-basis:auto}}
 `

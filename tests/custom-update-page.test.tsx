@@ -1,8 +1,10 @@
 import { createElement } from 'react'
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionQuotaPanel } from '../src/client/quota-panel.tsx'
 import { CustomUpdatePane } from '../src/client/custom-update-page.tsx'
 import { parseCustomUpdateSnapshot } from '../src/client/custom-update-data.ts'
+import { hostText } from '../src/client/operation-error.ts'
 import { setLanguagePreference } from '../src/client/i18n.ts'
 import type { API } from '../src/client/workers.ts'
 import type { CustomUpdateSnapshot } from '../src/shared/custom-update.ts'
@@ -107,6 +109,66 @@ async function setup(
 
 const buttons = (r: ReactTestRenderer) => r.root.findAll((node) => node.type === 'button')
 
+it('resets quota on session switch and retries simulated busy responses only once', async () => {
+  setLanguagePreference('zh')
+  vi.useFakeTimers()
+  try {
+    const cliQuotas = vi
+      .fn(async () => ok({ clis: [{ cli: 'codex', windows: [], message: 'BUSY', retryable: true }] }))
+      .mockResolvedValueOnce(ok({ updatedAt: 1000, clis: [{ cli: 'codex', windows: [], message: 'OLD' }] }))
+      .mockImplementationOnce(() => new Promise(() => {}))
+    const api = { cliworker: { cliQuotas } } as unknown as API
+    let r!: ReactTestRenderer
+    const render = (sessionId: string) => createElement(SessionQuotaPanel, { api, sessionId })
+    await act(async () => {
+      r = create(render('old'))
+      renders.push(r)
+    })
+    expect(textOf(r.root)).toContain('OLD')
+    await act(async () => r.update(render('new')))
+    expect(textOf(r.root)).not.toContain('OLD')
+    expect(textOf(r.root)).not.toContain('更新于')
+    await act(async () => r.update(render('busy')))
+    expect(textOf(r.root)).toContain('BUSY')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000)
+    })
+    expect(cliQuotas).toHaveBeenCalledTimes(4)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('rejects malformed simulated quota cards and cancels polling on unmount', async () => {
+  setLanguagePreference('zh')
+  vi.useFakeTimers()
+  try {
+    const cliQuotas = vi.fn(async (_id: string, _signal: AbortSignal) => ok({ clis: [null] }))
+    const api = { cliworker: { cliQuotas } } as unknown as API
+    let r!: ReactTestRenderer
+    await act(async () => {
+      r = create(createElement(SessionQuotaPanel, { api, sessionId: 'SIMULATED' }))
+      renders.push(r)
+    })
+    expect(textOf(r.root)).toContain('额度查询失败')
+    cliQuotas.mockImplementationOnce(() => new Promise(() => {}))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600000)
+    })
+    expect(cliQuotas).toHaveBeenCalledTimes(2)
+    const signal = cliQuotas.mock.calls[1]![1]
+    await act(async () => r.unmount())
+    expect(signal.aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(600000)
+    expect(cliQuotas).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 describe('parseCustomUpdateSnapshot', () => {
   it('accepts a complete snapshot and rejects malformed states', () => {
     expect(parseCustomUpdateSnapshot(JSON.stringify(snapshot()))).toMatchObject({
@@ -114,6 +176,7 @@ describe('parseCustomUpdateSnapshot', () => {
       branch: 'custom',
       updateAvailable: true,
     })
+    expect(() => parseCustomUpdateSnapshot(JSON.stringify(snapshot({ checkedAt: 1e20 })))).toThrow()
     expect(() => parseCustomUpdateSnapshot('{"repoAvailable":true}')).toThrow(
       '收到无效的插件更新状态，请重试',
     )
@@ -183,9 +246,56 @@ describe('CustomUpdatePane', () => {
 
   it('lists conflicting files from the preview', async () => {
     const conflict = snapshot({ conflictFiles: ['src/a.ts'] })
-    const { text } = await setup(conflict, conflict)
+    const { r, text } = await setup(conflict, conflict)
+    expect(buttons(r).find((button) => textOf(button) === '更新插件')?.props.disabled).toBe(true)
     expect(text()).toContain('以下文件与官方版本冲突，更新会自动中止合并：')
     expect(text()).toContain('src/a.ts')
+  })
+
+  it('shows merge conflict rather than unchecked after a simulated conflict', async () => {
+    const conflict = snapshot({
+      checked: false,
+      updateAvailable: false,
+      operation: operation({ phase: 'conflict', restartRequired: false }),
+    })
+    const { text } = await setup(conflict, conflict)
+    expect(text()).toContain('合并冲突')
+    expect(text()).not.toContain('尚未检查')
+  })
+
+  it('polls a running update and stops after completion', async () => {
+    const { service, text } = await setup(
+      snapshot({ blocked: ['busy'], operation: operation({ phase: 'running', step: 'building' }) }),
+    )
+    expect(service.checkCustomUpdate).not.toHaveBeenCalled()
+    expect(text()).not.toContain('现在不能更新插件')
+    service.customUpdateSnapshot.mockResolvedValue(ok(snapshot({ operation: operation() })))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 850))
+    })
+    expect(text()).toContain('更新完成，请完全退出并重新启动 DSH 使新版本生效。')
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 800))
+    })
+    expect(service.customUpdateSnapshot).toHaveBeenCalledTimes(2)
+  })
+
+  it('aborts an in-flight manual check on navigation', async () => {
+    const { r, service } = await setup(snapshot())
+    let signal: AbortSignal | undefined
+    service.checkCustomUpdate.mockImplementationOnce(async (...args: unknown[]) => {
+      signal = args[1] as AbortSignal
+      await new Promise<void>((resolve) => signal!.addEventListener('abort', () => resolve(), { once: true }))
+      return ok(snapshot())
+    })
+    await act(async () => {
+      buttons(r)
+        .find((b) => textOf(b) === '检查更新')!
+        .props.onClick()
+    })
+    expect(signal?.aborted).toBe(false)
+    await act(async () => r.unmount())
+    expect(signal?.aborted).toBe(true)
   })
 
   it('explains when the Host does not support plugin updates', async () => {
@@ -199,4 +309,33 @@ describe('CustomUpdatePane', () => {
     await flush()
     expect(textOf(r.root)).toContain('当前 Host 版本不支持插件更新，请更新 CLI Worker 插件')
   })
+})
+
+it.each(['busy', 'unavailable', 'no-upstream'] as const)(
+  'does not auto-check while blocked by %s',
+  async (reason) => {
+    const { service } = await setup(snapshot({ blocked: [reason] }))
+    expect(service.checkCustomUpdate).not.toHaveBeenCalled()
+  },
+)
+it('shows a confirmed push and avoids claiming detached HEAD without a repo', async () => {
+  const { text } = await setup(
+    snapshot({
+      repoAvailable: false,
+      branch: '',
+      blocked: ['no-repo'],
+      operation: operation({ pushed: true, push: true }),
+    }),
+  )
+  expect(text()).not.toContain('分离头状态')
+  expect(text()).toContain('已推送到 origin')
+})
+
+it('localizes combined blockers and dynamic quota labels', () => {
+  setLanguagePreference('en')
+  expect(hostText('现在不能更新插件：工作树有未提交的改动、有正在运行的 CLI 任务')).toContain(
+    'The work tree has uncommitted changes, CLI tasks are running',
+  )
+  expect(hostText('模型专属限额 7')).toBe('Model-specific limit 7')
+  expect(hostText('3 天')).toBe('3 days')
 })

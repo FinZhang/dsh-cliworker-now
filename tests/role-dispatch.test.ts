@@ -17,6 +17,7 @@ function setup() {
       effect: (register: () => unknown) => register(),
       tools: { register: (definition: any) => tools.set(definition.name, definition) },
     },
+    runtime: { assertPluginNotUpdating: vi.fn() },
     assertExecution: vi.fn(),
     dispatchSubject: async (agent: unknown) => agent,
     siblingDispatch: async (_caller: unknown, parent: unknown) => ({ questionAgent: parent }),

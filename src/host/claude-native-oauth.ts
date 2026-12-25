@@ -1,8 +1,13 @@
-import { spawnProbe } from './probe-process.ts'
+import { abortable, spawnProbe } from './probe-process.ts'
 import { StringDecoder } from 'node:string_decoder'
 import { EFFORTS, type ModelChoice } from '../shared/types.ts'
 import { accountEmail } from './account-identity.ts'
-import { ProcessCleanupUnconfirmedError, type ProcessBackend, type RuntimeConfig } from './process.ts'
+import {
+  METADATA_EXIT_GRACE_MS,
+  ProcessCleanupUnconfirmedError,
+  type ProcessBackend,
+  type RuntimeConfig,
+} from './process.ts'
 import { claudeLaunchEnvironment } from './claude-own-route.ts'
 
 const record = (value: unknown): value is Record<string, any> =>
@@ -319,6 +324,7 @@ export async function discoverClaudeNativeOAuth(
         agentProgressSummaries: false,
       }),
       cancelled,
+      failed,
     ])
     const result = await Promise.race([output, cancelled, failed])
     control.throwIfAborted()
@@ -331,11 +337,12 @@ export async function discoverClaudeNativeOAuth(
     control.removeEventListener('abort', abort)
     try {
       child.terminate()
-      if (!(await child.waitForExit())) throw new ProcessCleanupUnconfirmedError()
+      const cleanup = AbortSignal.timeout(config.graceMs + METADATA_EXIT_GRACE_MS)
+      if (!(await abortable(child.waitForExit(cleanup), cleanup))) throw new ProcessCleanupUnconfirmedError()
+      await abortable(Promise.allSettled([output, errors, child.done]), cleanup)
     } catch {
       throw new ProcessCleanupUnconfirmedError()
     }
-    await Promise.allSettled([output, errors, child.done])
     child.stdin?.removeListener('error', inputError)
   }
 }

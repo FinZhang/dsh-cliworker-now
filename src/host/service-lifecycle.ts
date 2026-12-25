@@ -42,7 +42,7 @@ export function initialize(host: ServiceContext, ctx: Context, config: Config) {
   const stateDirectory =
     config.stateDirectory ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'cliworker-now')
 
-  host.options.cliMaintenance = new CliMaintenance()
+  host.options.cliMaintenance = new CliMaintenance(() => host.runtime.assertPluginNotUpdating())
 
   host.options.cliExecutablePaths = new CliExecutablePathStore(stateDirectory)
 
@@ -196,13 +196,17 @@ export function initialize(host: ServiceContext, ctx: Context, config: Config) {
     root: stateDirectory,
     backend: host.backend,
     config: host.options,
-    idle: () => !host.runtime.hasActiveCliWork() && !CLI_IDS.some((cli) => host.accounts.isBusy(cli)),
+    idle: () =>
+      !host.pluginUpdates?.updating &&
+      !host.runtime.hasActiveCliWork() &&
+      !CLI_IDS.some((cli) => host.accounts.isBusy(cli)),
     enabled: () => host.runtime.generalSettings().backgroundCliCheck,
     cliEnabled: (cli) => host.runtime.storage.cliSettings().enabled[cli],
     account: (cli, signal) =>
-      backgroundCredentialRead(() =>
-        host.accounts.status(cli, host.machineDirectory(), signal, { background: true }),
-      ),
+      backgroundCredentialRead(() => {
+        host.runtime.assertPluginNotUpdating()
+        return host.accounts.status(cli, host.machineDirectory(), signal, { background: true })
+      }),
     preloadConnection: (cli, kind, signal) => host.preloadSettingsConnection(cli, kind, signal),
     cleanup: (cli, error) => host.runtime.blockCatalogOnCleanup(cli, error),
     globalCleanup: (error) => host.runtime.blockOnCleanup(error),
@@ -211,6 +215,7 @@ export function initialize(host: ServiceContext, ctx: Context, config: Config) {
       accounts: host.accounts.isBusy(cli) || host.accounts.hasActiveQuery(cli),
     }),
     assertUpdateAllowed: (cli) => {
+      host.runtime.assertPluginNotUpdating()
       host.runtime.assertHostOpen()
       const held = host.runtime.catalogCleanupMessage(cli)
       if (held) throw new Error(held)
@@ -269,11 +274,27 @@ export function initialize(host: ServiceContext, ctx: Context, config: Config) {
   const temporarySweep = startTemporaryTreeMaintenance(stateDirectory)
 
   host.pluginUpdates = new CustomUpdateManager({
-    activeWork: () => host.runtime.hasActiveCliWork(),
+    activeWork: () => {
+      const maintenance = host.cliManagement.snapshot()
+      return (
+        host.runtime.hasPluginUpdateBlocker() ||
+        !!host.options.cliMaintenance?.hasReaders ||
+        !!maintenance.operation ||
+        maintenance.queue.length > 0 ||
+        CLI_IDS.some(
+          (cli) =>
+            host.accounts.isBusy(cli) ||
+            host.accounts.hasActiveQuery(cli) ||
+            host.options.cliMaintenance?.isHeld(cli),
+        )
+      )
+    },
     lifetime: host.disposed.signal,
     backend: host.backend,
     config: host.options,
   })
+
+  host.runtime.pluginUpdating = () => host.pluginUpdates.updating
 
   ctx.effect(
     () => () => {

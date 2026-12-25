@@ -588,6 +588,7 @@ export class WorkerRuntime {
   /** Reserve before the Gateway's first await. This never grants execution authority. */
   reserveSubmission(parent: string, id: string, requestId: string) {
     const worker = this.get(parent, id)
+    this.assertPluginNotUpdating()
     this.assertCliEnabled(cliOf(worker.preference))
     z.uuid().parse(requestId)
     const entries = this.reservations.get(id) ?? new Map()
@@ -676,6 +677,7 @@ export class WorkerRuntime {
   ): Promise<T> {
     const worker = this.get(parent, id)
     this.assertManagedIdle(worker, claim, submissionId)
+    this.assertPluginNotUpdating()
     this.assertCliEnabled(cliOf(worker.preference))
     signal.throwIfAborted()
     let settle!: () => void
@@ -711,6 +713,7 @@ export class WorkerRuntime {
     requestedMode?: RunningMessageMode,
   ): Promise<QueuedFollowup | undefined> {
     const worker = this.get(parent, id)
+    this.assertPluginNotUpdating()
     this.assertCliEnabled(cliOf(worker.preference))
     const mode =
       requestedMode ?? this.storage.runningMessageSettings(worker.project, cliOf(worker.preference)).mode
@@ -768,6 +771,7 @@ export class WorkerRuntime {
     signal?: AbortSignal,
   ): Promise<QueuedFollowup | undefined> {
     const worker = this.get(parent, id)
+    this.assertPluginNotUpdating()
     this.assertCliEnabled(cliOf(worker.preference))
     z.uuid().parse(requestId)
     if (!prompt.trim() || prompt.length > 100_000) throw new Error('消息须包含 1–100000 个字符')
@@ -856,6 +860,7 @@ export class WorkerRuntime {
         worker.status !== 'running'
       )
         throw new Error('本轮状态已变化，请保留消息稍后重试')
+      this.assertPluginNotUpdating()
       this.assertCliEnabled(cliOf(worker.preference))
       this.queuedExecutionGuard?.(worker)
       this.followups.recordSteering(worker.id, prompt, requestId, false)
@@ -910,6 +915,7 @@ export class WorkerRuntime {
     signal?: AbortSignal,
   ): { messageId: string; revision: number; state: DeliveryState } {
     const worker = this.get(parent, id)
+    this.assertPluginNotUpdating()
     this.assertCliEnabled(cliOf(worker.preference))
     signal?.throwIfAborted()
     z.uuid().parse(requestId)
@@ -1012,6 +1018,7 @@ export class WorkerRuntime {
           if (!latest) break
           message = latest
           message.controller.signal.throwIfAborted()
+          this.assertPluginNotUpdating()
           this.assertCliEnabled(cliOf(worker.preference))
           this.queuedExecutionGuard?.(worker)
           if (!this.followupLauncher) throw new Error('续聊通路尚未准备好')
@@ -1089,6 +1096,7 @@ export class WorkerRuntime {
     workerBound = false,
   ): QueuedFollowup {
     const worker = this.get(parent, id)
+    this.assertPluginNotUpdating()
     this.assertCliEnabled(cliOf(worker.preference))
     const priority = this.priorityHistory.get(id)?.get(requestId)
     if (priority) {
@@ -1140,6 +1148,7 @@ export class WorkerRuntime {
   retryQueuedFollowups(parent: string, id: string, expectedRunId: string): void {
     const worker = this.get(parent, id)
     this.assertManagedIdle(worker)
+    this.assertPluginNotUpdating()
     this.assertCliEnabled(cliOf(worker.preference))
     if (worker.runId !== expectedRunId) throw new Error('本轮状态已变化，请刷新后重试')
     if (!worker.conversationId && !isUserInterrupted(worker))
@@ -1225,6 +1234,11 @@ export class WorkerRuntime {
     if (this.disposed) throw new Error('插件正在关闭')
     if (this.blocked) throw new Error(this.blocked)
   }
+  pluginUpdating?: () => boolean
+  readonly quotaQueries = new Set<CliId>()
+  assertPluginNotUpdating(): void {
+    if (this.pluginUpdating?.()) throw new Error('已有插件更新任务在进行')
+  }
   assertCliEnabled(cli: CliId): void {
     this.config.cliMaintenance?.assertAvailable(cli)
     this.assertHostOpen()
@@ -1302,8 +1316,16 @@ export class WorkerRuntime {
         cliOf(worker.preference) === cli && (!!this.busyReason(worker) || this.stagedForks.has(worker.id)),
     ).length
   }
+  // A plugin rebuild affects every CLI, including those under cleanup quarantine.
+  hasPluginUpdateBlocker(): boolean {
+    return (
+      !!this.blocked || this.catalogBlocked.size > 0 || this.quotaQueries.size > 0 || this.hasActiveCliWork()
+    )
+  }
   hasActiveCliWork(): boolean {
     return (
+      this.tasks.size > 0 ||
+      this.isolationOperations.size > 0 ||
       [...this.storage.workers.values()].some((worker) => !!this.busyReason(worker)) ||
       this.preparations.size > 0 ||
       this.stagedForks.size > 0
@@ -1335,6 +1357,7 @@ export class WorkerRuntime {
   }
   /** Account mutation must also respect a prior unconfirmed process cleanup. */
   assertAccountIdle(cli: string): void {
+    if (this.quotaQueries.has(cli as CliId)) throw new Error('此 CLI 的账号状态仍在读取，请稍后再试')
     this.config.cliMaintenance?.assertAvailable(cli as CliId)
     if (this.disposed) throw new Error('插件正在关闭')
     if (this.blocked) throw new Error(this.blocked)
@@ -1618,6 +1641,7 @@ export class WorkerRuntime {
   assertLegacyRestart(parent: string, id: string): Worker {
     const worker = this.get(parent, id)
     this.assertManagedIdle(worker)
+    this.assertPluginNotUpdating()
     this.assertCliEnabled(cliOf(worker.preference))
     if (!worker.conversationId || this.storage.accountBinding(id))
       throw new Error('只有缺少账号记录的历史任务可通过此操作新建对话')
@@ -2172,6 +2196,7 @@ export class WorkerRuntime {
     if (this.busyReason(worker, preparationId)) throw new Error('请等待本轮结束后再修改权限')
     if (this.followups.list(id).length)
       throw new Error('请先发送或取消待发送消息（包含已暂停消息），再修改权限')
+    this.assertPluginNotUpdating()
     this.assertCliEnabled(cliOf(worker.preference))
     const updated: Worker = plan ? { ...worker, mode: setting } : { ...worker, level: setting }
     this.storage.save(updated)
@@ -2234,6 +2259,7 @@ export class WorkerRuntime {
     }
     if (previous) usesNativeBridge(previous)
     const effective = previous?.preference ?? preference
+    this.assertPluginNotUpdating()
     this.assertCliEnabled(cliOf(effective))
     if (
       previous &&
@@ -2604,6 +2630,8 @@ export class WorkerRuntime {
         }
       }
       // A conversation bound to a copy never touches the main directory.
+      // Parallel workers may share a checkout, but a three-way merge needs a stable target.
+      if (!task.worker.isolation && this.mainWrites.has(task.worker.project)) continue
       if (!task.worker.isolation && !this.storage.generalSettings().unsafeParallelWrites) {
         const conflicts = (other: Task) =>
           other.worker.project === task.worker.project &&
@@ -2611,11 +2639,10 @@ export class WorkerRuntime {
           !other.isolate &&
           (this.writable(other) || this.writable(task))
         if (
-          this.mainWrites.has(task.worker.project) ||
           [...this.running].some(conflicts) ||
           this.queue.slice(0, this.queue.indexOf(task)).some(conflicts)
         ) {
-          if (this.mainWrites.has(task.worker.project) || !this.canIsolate(task)) continue
+          if (!this.canIsolate(task)) continue
           task.isolate = true
         }
       }
@@ -3076,6 +3103,7 @@ export class WorkerRuntime {
           }) === false)
       )
         throw new CarryoverRequiredError()
+      this.assertPluginNotUpdating()
       this.assertCliEnabled(cliOf(worker.preference))
       const executable = reusedExecutable ?? (await resolveExecutable())
       controller.signal.throwIfAborted()
@@ -3643,6 +3671,7 @@ export class WorkerRuntime {
 
   /** Idle, unbound-from-operations Worker with an existing copy. */
   private isolationTarget(parent: string, id: string): Worker {
+    this.assertPluginNotUpdating()
     const worker = this.get(parent, id)
     if (this.disposed) throw new Error('CLI Worker is shutting down')
     const isolation = worker.isolation
