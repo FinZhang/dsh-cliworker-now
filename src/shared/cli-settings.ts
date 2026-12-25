@@ -29,6 +29,8 @@ export interface GeneralSettings {
   language: LanguagePreference
   /** Conflicting same-project writers run in plugin-owned copies; off by default. */
   isolatedParallelWrites: boolean
+  /** Ignore same-directory write conflicts and the main conversation write lock; dangerous, off by default. */
+  unsafeParallelWrites: boolean
   /** Dispatch questions before a new conversation's first start; on unless turned off. */
   askBeforeDispatch: boolean
   /** Show native direct children alongside CLI Workers; on for upgrades too. */

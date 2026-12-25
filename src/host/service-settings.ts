@@ -4,6 +4,7 @@ import type { SettingsCacheMetadata } from '../shared/settings-cache.ts'
 import { CLI_IDS, type CliId } from '../shared/types.ts'
 import { failure } from './service-errors.ts'
 import type { ServiceContext } from './service-context.ts'
+import { cliQuotas as readCliQuotas } from './cli-quotas.ts'
 
 export async function cliSettings(
   host: ServiceContext,
@@ -86,6 +87,14 @@ export async function generalSettings(
   } catch (error) {
     throw failure(error)
   }
+}
+
+export async function cliQuotas(
+  host: ServiceContext,
+  parentSessionId: string,
+  signal: AbortSignal,
+): Promise<string> {
+  return readCliQuotas(host, parentSessionId, signal)
 }
 
 export async function saveGeneralSettings(

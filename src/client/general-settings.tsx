@@ -28,11 +28,13 @@ function readSettings(raw: string): Settings {
   // Absent fields are an older Host's defaults (`follow`, off, asking, 30 minutes, no idle limit); any other value is rejected.
   const language = next?.language ?? 'follow'
   const isolatedParallelWrites = next?.isolatedParallelWrites ?? false
+  const unsafeParallelWrites = next?.unsafeParallelWrites ?? false
   const askBeforeDispatch = next?.askBeforeDispatch ?? true
   const showDshSubagents = next?.showDshSubagents ?? true
   const backgroundCliCheck = next?.backgroundCliCheck ?? true
   const taskTimeLimitMs = next?.taskTimeLimitMs === undefined ? 1_800_000 : next.taskTimeLimitMs
-  const defaultTaskTimeLimitMs = next?.defaultTaskTimeLimitMs === undefined ? 1_800_000 : next.defaultTaskTimeLimitMs
+  const defaultTaskTimeLimitMs =
+    next?.defaultTaskTimeLimitMs === undefined ? 1_800_000 : next.defaultTaskTimeLimitMs
   const idleTimeLimitMs = next?.idleTimeLimitMs === undefined ? 0 : next.idleTimeLimitMs
   const duration = (input: unknown, minimum: number) =>
     Number.isInteger(input) && (input as number) >= minimum && (input as number) <= MAX_TASK_TIME_LIMIT_MS
@@ -41,6 +43,7 @@ function readSettings(raw: string): Settings {
     !count(next?.defaultMaxConcurrent) ||
     !LANGUAGE_PREFERENCES.includes(language) ||
     typeof isolatedParallelWrites !== 'boolean' ||
+    typeof unsafeParallelWrites !== 'boolean' ||
     typeof askBeforeDispatch !== 'boolean' ||
     typeof showDshSubagents !== 'boolean' ||
     typeof backgroundCliCheck !== 'boolean' ||
@@ -49,14 +52,35 @@ function readSettings(raw: string): Settings {
     (idleTimeLimitMs !== 0 && !duration(idleTimeLimitMs, 60_000))
   )
     throw new Error(t('收到无效的通用设置，请重试'))
-  return { ...next, language, isolatedParallelWrites, askBeforeDispatch, showDshSubagents, backgroundCliCheck, taskTimeLimitMs, defaultTaskTimeLimitMs, idleTimeLimitMs }
+  return {
+    ...next,
+    language,
+    isolatedParallelWrites,
+    unsafeParallelWrites,
+    askBeforeDispatch,
+    showDshSubagents,
+    backgroundCliCheck,
+    taskTimeLimitMs,
+    defaultTaskTimeLimitMs,
+    idleTimeLimitMs,
+  }
 }
 
-type Field = 'language' | 'maxConcurrent' | 'isolatedParallelWrites' | 'askBeforeDispatch' | 'showDshSubagents' | 'backgroundCliCheck' | 'taskTimeLimitMs' | 'idleTimeLimitMs'
+type Field =
+  | 'language'
+  | 'maxConcurrent'
+  | 'isolatedParallelWrites'
+  | 'unsafeParallelWrites'
+  | 'askBeforeDispatch'
+  | 'showDshSubagents'
+  | 'backgroundCliCheck'
+  | 'taskTimeLimitMs'
+  | 'idleTimeLimitMs'
 const SAVING: Record<Field, MessageKey> = {
   language: '正在保存界面语言…',
   maxConcurrent: '正在保存同时对话数…',
   isolatedParallelWrites: '正在保存同目录写任务并行…',
+  unsafeParallelWrites: '正在保存完全并行…',
   askBeforeDispatch: '正在保存调用前询问模型…',
   showDshSubagents: '正在保存 DSH 子 Agent 显示设置…',
   backgroundCliCheck: '正在保存后台检查 CLI 设置…',
@@ -67,6 +91,7 @@ const UNSAVED: Record<Field, MessageKey> = {
   language: '界面语言未保存，请重新选择重试',
   maxConcurrent: '同时对话数未保存，请重新选择重试',
   isolatedParallelWrites: '同目录写任务并行未保存，请重试',
+  unsafeParallelWrites: '完全并行设置未保存，请重试',
   askBeforeDispatch: '调用前询问模型未保存，请重试',
   showDshSubagents: 'DSH 子 Agent 显示设置未保存，请重试',
   backgroundCliCheck: '后台检查 CLI 设置未保存，请重试',
@@ -91,6 +116,7 @@ export function GeneralSettingsPane({ api, sessionId }: { api: API; sessionId: s
   const languageHintId = useId()
   const hintId = useId()
   const isolationHintId = useId()
+  const unsafeParallelHintId = useId()
   const askHintId = useId()
   const taskTimeHintId = useId()
   const idleTimeHintId = useId()
@@ -120,18 +146,30 @@ export function GeneralSettingsPane({ api, sessionId }: { api: API; sessionId: s
     return () => controller.abort()
   }, [service, sessionId, attempt])
 
-  async function save<K extends Field>(field: K, next: Settings[K]) {
-    if (!settings || request.current || next === settings[field]) return
+  async function save<K extends Field>(field: K, next: Settings[K], extra?: Partial<Settings>) {
+    const extraEntries = Object.entries(extra ?? {}) as [keyof Settings, Settings[keyof Settings]][]
+    const hasExtraChange = extraEntries.some(([key, current]) => settings?.[key] !== current)
+    const current = settings
+    if (!current || request.current || (next === current[field] && !hasExtraChange)) return
     const controller = new AbortController()
     request.current = controller
     setSaving(field)
     setError(undefined)
     try {
       const updated = readSettings(
-        value(await service.saveGeneralSettings(sessionId, JSON.stringify({ [field]: next }), controller.signal)),
+        value(
+          await service.saveGeneralSettings(
+            sessionId,
+            JSON.stringify({ [field]: next, ...(extra ?? {}) }),
+            controller.signal,
+          ),
+        ),
       )
       if (controller.signal.aborted) return
       if (updated[field] !== next) throw new Error(t(UNSAVED[field]))
+      for (const [key, expected] of extraEntries) {
+        if (updated[key] !== expected) throw new Error(t(UNSAVED[field]))
+      }
       setSettings(updated)
       // Switch the whole plugin at once; other windows follow through the Worker stream.
       if (field === 'language') setLanguagePreference(updated.language)
@@ -156,7 +194,11 @@ export function GeneralSettingsPane({ api, sessionId }: { api: API; sessionId: s
       </div>
     )
   const progress = (
-    <span className="cwn-section-progress" role="status" aria-label={loading ? t('正在读取通用设置') : undefined}>
+    <span
+      className="cwn-section-progress"
+      role="status"
+      aria-label={loading ? t('正在读取通用设置') : undefined}
+    >
       {loading && <StateDot state="ongoing" size={14} />}
     </span>
   )
@@ -175,21 +217,29 @@ export function GeneralSettingsPane({ api, sessionId }: { api: API; sessionId: s
     if (ms % 60_000 === 0) return t('{count} 分钟', { count: ms / 60_000 })
     return t('{count} 秒', { count: Math.ceil(ms / 1000) })
   }
-  const taskTimeChoices = [...new Set([
-    ...TASK_TIME_LIMIT_CHOICES,
-    ...(settings ? [settings.defaultTaskTimeLimitMs, settings.taskTimeLimitMs] : []),
-  ])].sort((a, b) => a - b).map((ms) => ({
-    id: String(ms),
-    label: ms === settings?.defaultTaskTimeLimitMs ? t('{label}（默认）', { label: taskTimeLabel(ms) }) : taskTimeLabel(ms),
-  }))
-  const idleTimeChoices = [...new Set([
-    ...IDLE_TIME_LIMIT_CHOICES,
-    ...(settings ? [settings.idleTimeLimitMs] : []),
-  ])].sort((a, b) => a - b).map((ms) => ({
-    id: String(ms),
-    // 「关闭」 already names the Close button, so the off choice has its own key.
-    label: ms === 0 ? t('不启用') : t('{count} 分钟', { count: Math.ceil(ms / 60_000) }),
-  }))
+  const taskTimeChoices = [
+    ...new Set([
+      ...TASK_TIME_LIMIT_CHOICES,
+      ...(settings ? [settings.defaultTaskTimeLimitMs, settings.taskTimeLimitMs] : []),
+    ]),
+  ]
+    .sort((a, b) => a - b)
+    .map((ms) => ({
+      id: String(ms),
+      label:
+        ms === settings?.defaultTaskTimeLimitMs
+          ? t('{label}（默认）', { label: taskTimeLabel(ms) })
+          : taskTimeLabel(ms),
+    }))
+  const idleTimeChoices = [
+    ...new Set([...IDLE_TIME_LIMIT_CHOICES, ...(settings ? [settings.idleTimeLimitMs] : [])]),
+  ]
+    .sort((a, b) => a - b)
+    .map((ms) => ({
+      id: String(ms),
+      // 「关闭」 already names the Close button, so the off choice has its own key.
+      label: ms === 0 ? t('不启用') : t('{count} 分钟', { count: Math.ceil(ms / 60_000) }),
+    }))
   return (
     <div className="cwn-settings-pane" aria-label={t('CLI Worker 通用设置')}>
       <div className="cwn-cli-identity">
@@ -267,6 +317,25 @@ export function GeneralSettingsPane({ api, sessionId }: { api: API; sessionId: s
           {feedback('isolatedParallelWrites')}
           <div className="cwn-setting-row">
             <span className="cwn-setting-row-text">
+              <span>{t('完全并行（危险）')}</span>
+              <span className="cwn-setting-description" id={unsafeParallelHintId}>
+                {t(
+                  '忽略同目录写冲突和主对话写锁，可能导致文件互相覆盖、Git 冲突、构建与测试结果污染、Worker 行为异常。开启时会把最高同时对话数设为 4。',
+                )}
+              </span>
+            </span>
+            <Switch
+              checked={settings?.unsafeParallelWrites ?? false}
+              onChange={(enabled) =>
+                void save('unsafeParallelWrites', enabled, enabled ? { maxConcurrent: 4 } : undefined)
+              }
+              label={t('完全并行（危险）')}
+              disabled={disabled}
+            />
+          </div>
+          {feedback('unsafeParallelWrites')}
+          <div className="cwn-setting-row">
+            <span className="cwn-setting-row-text">
               <span>{t('调用前询问模型')}</span>
               <span className="cwn-setting-description" id={askHintId}>
                 {t('关闭后新对话直接使用项目的默认模型、强度与上次确认的角色；无有效设定时仍会询问')}
@@ -316,7 +385,13 @@ export function GeneralSettingsPane({ api, sessionId }: { api: API; sessionId: s
                 {error.message}
               </span>
               {!settings && (
-                <Button type="button" size="sm" variant="ghost" disabled={loading} onClick={() => retry((old) => old + 1)}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={loading}
+                  onClick={() => retry((old) => old + 1)}
+                >
                   {t('重试读取通用设置')}
                 </Button>
               )}

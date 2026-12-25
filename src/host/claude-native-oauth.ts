@@ -71,7 +71,11 @@ class QuotaUnknown {}
 const unknown = () => new QuotaUnknown()
 
 function checkQuota(value: Record<string, any>, now: number): void {
-  if (value.rate_limits_available !== true || !record(value.rate_limits) || !Array.isArray(value.rate_limits.limits))
+  if (
+    value.rate_limits_available !== true ||
+    !record(value.rate_limits) ||
+    !Array.isArray(value.rate_limits.limits)
+  )
     throw unknown()
   const limits = value.rate_limits
   const windows = ['five_hour', 'seven_day', 'seven_day_oauth_apps', 'seven_day_opus', 'seven_day_sonnet']
@@ -166,6 +170,23 @@ export function parseClaudeNativeOAuthCatalog(
 }
 
 /** Only initialize/get_usage controls are sent. No user message, token read, login or model request. */
+export function discoverClaudeNativeOAuth(
+  backend: ProcessBackend,
+  config: RuntimeConfig,
+  executable: string,
+  cwd: string,
+  signal: AbortSignal,
+  prefixArgs: string[],
+): Promise<ClaudeNativeOAuthCatalog>
+export function discoverClaudeNativeOAuth(
+  backend: ProcessBackend,
+  config: RuntimeConfig,
+  executable: string,
+  cwd: string,
+  signal: AbortSignal,
+  prefixArgs: string[],
+  options: { usageOnly: true },
+): Promise<unknown>
 export async function discoverClaudeNativeOAuth(
   backend: ProcessBackend,
   config: RuntimeConfig,
@@ -173,7 +194,8 @@ export async function discoverClaudeNativeOAuth(
   cwd: string,
   signal: AbortSignal,
   prefixArgs: string[],
-): Promise<ClaudeNativeOAuthCatalog> {
+  options: { usageOnly?: boolean } = {},
+): Promise<ClaudeNativeOAuthCatalog | unknown> {
   signal.throwIfAborted()
   // The caller supplies the same native-route overlay used for actual worker execution.
   if (prefixArgs.length !== 2 || prefixArgs[0] !== '--settings') throw new ClaudeNativeOAuthError()
@@ -204,7 +226,6 @@ export async function discoverClaudeNativeOAuth(
     cwd,
     env: {
       ...claudeLaunchEnvironment(),
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
       DISABLE_TELEMETRY: '1',
       DISABLE_ERROR_REPORTING: '1',
       DISABLE_AUTOUPDATER: '1',
@@ -266,7 +287,10 @@ export async function discoverClaudeNativeOAuth(
           ownAccount(response.response.account)
           expected = 'native-usage'
           await write(expected, { subtype: 'get_usage', skip_behaviors: true })
-        } else return parseClaudeNativeOAuthCatalog(initialize, response.response)
+        } else
+          return options.usageOnly
+            ? response.response
+            : parseClaudeNativeOAuthCatalog(initialize, response.response)
       }
     }
     throw new ClaudeNativeOAuthError('Claude 账号查询提前结束，请刷新')

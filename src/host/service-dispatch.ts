@@ -5,7 +5,7 @@ import { SettingsCatalogCache } from './settings-catalog-cache.ts'
 import type { AuthorizedCatalog } from './authorized-catalog.ts'
 import { CatalogChoiceUnavailable } from './catalog-choice-unavailable.ts'
 import { resolveModel } from '../shared/models.ts'
-import { visibleModelChoices } from '../shared/model-presentation.ts'
+import { displayModelName, nativeModelName, visibleModelChoices } from '../shared/model-presentation.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions/types'
@@ -15,9 +15,13 @@ import {
   workerName,
   effortLabel,
   type CliId,
+  type Effort,
+  type ModelChoice,
+  type RolePreset,
+  type RoleSnapshot,
   type WorkerInitiator,
 } from '../shared/types.ts'
-import { readRoleAnswer, roleQuestion } from './roles.ts'
+import { NO_ROLE_LABEL, readRoleAnswer, roleQuestion, roleSnapshot } from './roles.ts'
 import { ProcessCleanupUnconfirmedError } from './process.ts'
 import { validatePreference, configuredCliExecutable, resolveCliExecutable } from './adapters.ts'
 import { WindowsCliNotFoundError } from './windows-cli-installation.ts'
@@ -304,6 +308,45 @@ export async function chooseWorkBuddyVariant(
   }
 }
 
+/** Model, effort or role explicitly supplied by the calling Agent. */
+export interface DirectDispatch {
+  model?: string
+  effort?: string
+  role?: string
+}
+
+/** Match a caller-supplied model ID, variant ID, native ID or displayed label. */
+function resolveDirectModel(models: ModelChoice[], input: string): ModelChoice | undefined {
+  const text = input.trim()
+  if (!text) return undefined
+  const lower = text.toLowerCase()
+  const byLabel = visibleModelChoices(models).find((model) => model.label.toLowerCase() === lower)
+  if (byLabel) return byLabel
+  const native = nativeModelName(text).trim().toLowerCase()
+  return models.find(
+    (model) =>
+      model.id.toLowerCase() === lower ||
+      Object.values(model.variants ?? {}).some((id) => id.toLowerCase() === lower) ||
+      nativeModelName(model.id).trim().toLowerCase() === native,
+  )
+}
+
+/** Resolve an optional direct role: preset name/id, or an explicit no-role marker. */
+function resolveDirectRole(presets: RolePreset[], input: string | undefined): RoleSnapshot | null {
+  if (input === undefined) return null
+  const text = input.trim()
+  if (!text || text === NO_ROLE_LABEL || ['none', 'null', 'no', '无', '不使用'].includes(text.toLowerCase()))
+    return null
+  const lower = text.toLowerCase()
+  const preset =
+    presets.find((item) => item.name.toLowerCase() === lower) ?? presets.find((item) => item.id === text)
+  if (!preset)
+    throw new Error(
+      `未找到角色预设“${text}”；可用角色：${presets.map((item) => item.name).join('、') || '无'}；任务尚未启动`,
+    )
+  return roleSnapshot(preset)
+}
+
 /**
  * Serialize only this conversation's questions; a cancelled waiter never owns
  * the question. A settled setup asks nothing, so its catalog check leaves the
@@ -316,10 +359,14 @@ export async function chooseDispatch(
   cli: CliId,
   questionAgent = agent,
   initiator?: WorkerInitiator,
+  direct?: DirectDispatch,
 ): Promise<DispatchSetup> {
   const signal = AbortSignal.any([callerSignal, this.disposed.signal])
   signal.throwIfAborted()
   this.runtime.assertCliEnabled(cli)
+  const directRequested =
+    direct !== undefined &&
+    (direct.model !== undefined || direct.effort !== undefined || direct.role !== undefined)
   const project = this.project(agent)
   const key = JSON.stringify([agent.id, project, cli])
   const waits = (this.dispatchWaits ??= new Map())
@@ -348,7 +395,7 @@ export async function chooseDispatch(
         signal.throwIfAborted()
         this.assertExecution(agent, true)
         this.runtime.assertCliEnabled(cli)
-        if (!queued && this.runtime.storage.conversationSetup(agent.id, project, cli)) {
+        if (!queued && !directRequested && this.runtime.storage.conversationSetup(agent.id, project, cli)) {
           release()
           held = false
         }
@@ -400,78 +447,143 @@ export async function chooseDispatch(
           return response
         }
         const current = this.runtime.storage.conversationSetup(agent.id, project, cli)
-        let setup: DispatchSetup | undefined = !reselect && valid(current) ? current : undefined
-        // The settled setup no longer fits this catalog: ask again in turn.
-        if (!setup && !held) continue
+        const useDirect = directRequested
+        const request = direct ?? {}
+        let setup: DispatchSetup | undefined
         let selected = false
-        // The only unasked start: the user turned asking off and the saved complete setup still checks out.
-        if (!reselect && !setup && this.runtime.storage.generalSettings().askBeforeDispatch === false) {
-          const saved = this.runtime.storage.dispatchSetup(project, cli)
-          if (valid(saved)) setup = saved
-        } else if (!reselect && !current) {
-          const saved = this.runtime.storage.dispatchSetup(project, cli)
-          if (valid(saved)) {
-            const modelLabel =
-              models.find(
-                (model) =>
-                  model.id === saved.preference.model ||
-                  Object.values(model.variants ?? {}).includes(saved.preference.model),
-              )?.label ?? saved.preference.model
-            const response = await ask([
-              {
-                id: 'cliworker_reuse',
-                header: '沿用设定',
-                question: `是否沿用 ${modelLabel} · ${effortLabel(saved.preference.effort)} · ${saved.role?.name ?? '不使用角色预设'}？`,
-                options: [{ label: '沿用' }, { label: '重新选择' }],
-              },
-            ])
-            const answer = response.answers.find((item) => item.id === 'cliworker_reuse')
-            if (
-              answer?.custom !== undefined ||
-              answer?.selected.length !== 1 ||
-              !['沿用', '重新选择'].includes(answer.selected[0]!)
-            )
-              throw new Error('请选择沿用或重新选择；任务尚未启动')
-            if (answer.selected[0] === '沿用') setup = saved
+        if (!useDirect) {
+          setup = !reselect && valid(current) ? current : undefined
+          // The settled setup no longer fits this catalog: ask again in turn.
+          if (!setup && !held) continue
+          // The only unasked start: the user turned asking off and the saved complete setup still checks out.
+          if (!reselect && !setup && this.runtime.storage.generalSettings().askBeforeDispatch === false) {
+            const saved = this.runtime.storage.dispatchSetup(project, cli)
+            if (valid(saved)) setup = saved
+          } else if (!reselect && !current) {
+            const saved = this.runtime.storage.dispatchSetup(project, cli)
+            if (valid(saved)) {
+              const modelLabel =
+                models.find(
+                  (model) =>
+                    model.id === saved.preference.model ||
+                    Object.values(model.variants ?? {}).includes(saved.preference.model),
+                )?.label ?? saved.preference.model
+              const response = await ask([
+                {
+                  id: 'cliworker_reuse',
+                  header: '沿用设定',
+                  question: `是否沿用 ${modelLabel} · ${effortLabel(saved.preference.effort)} · ${saved.role?.name ?? '不使用角色预设'}？`,
+                  options: [{ label: '沿用' }, { label: '重新选择' }],
+                },
+              ])
+              const answer = response.answers.find((item) => item.id === 'cliworker_reuse')
+              if (
+                answer?.custom !== undefined ||
+                answer?.selected.length !== 1 ||
+                !['沿用', '重新选择'].includes(answer.selected[0]!)
+              )
+                throw new Error('请选择沿用或重新选择；任务尚未启动')
+              if (answer.selected[0] === '沿用') setup = saved
+            }
           }
         }
         if (!setup) {
-          const choices = visibleModelChoices(models)
-          const response = await ask([
-            {
-              id: 'cliworker_model',
-              header: `${CLI_LABELS[cli]} 模型`,
-              question: reselect ? '模型目录已变化，原模型或思考强度已不可用，请重新选择' : '选择模型',
-              options: choices.map((model) => ({ label: model.label })),
-            },
-          ])
-          const answer = response.answers.find((item) => item.id === 'cliworker_model')
-          const chosen =
-            answer?.custom === undefined && answer?.selected.length === 1
-              ? choices.find((model) => model.label === answer.selected[0])
-              : undefined
-          if (!chosen?.efforts?.length) throw new Error('请选择列表中的模型')
           const offered = structuredClone(this.runtime.storage.rolePresets())
-          const questions: AskUserQuestionItem[] = []
-          if (chosen.efforts.length > 1)
-            questions.push({
-              id: 'cliworker_effort',
-              header: '思考强度',
-              question: `选择 ${chosen.label} 的思考强度`,
-              options: chosen.efforts.map((effort) => ({ label: effortLabel(effort) })),
-            })
-          questions.push(roleQuestion(offered))
-          const selection = await ask(questions)
-          const effortAnswer = selection.answers.find((item) => item.id === 'cliworker_effort')
-          const effort =
-            chosen.efforts.length === 1
-              ? chosen.efforts[0]
-              : effortAnswer?.custom === undefined && effortAnswer?.selected.length === 1
-                ? chosen.efforts.find((effort) => effortLabel(effort) === effortAnswer.selected[0])
+          if (useDirect) {
+            const requestedEffort = request.effort as Effort | undefined
+            let chosen = request.model === undefined ? undefined : resolveDirectModel(models, request.model)
+            if (request.model !== undefined && !chosen)
+              throw new Error(
+                `当前目录没有模型“${request.model}”；可用模型：${
+                  visibleModelChoices(models)
+                    .map((model) => model.label)
+                    .join('、') || '无'
+                }`,
+              )
+            if (chosen && requestedEffort !== undefined && !(chosen.efforts ?? []).includes(requestedEffort))
+              throw new Error(
+                `模型“${chosen.label ?? displayModelName(chosen)}”不支持思考强度“${requestedEffort}”；可用强度：${(chosen.efforts ?? []).map(effortLabel).join('、') || '无'}`,
+              )
+            if (!chosen) {
+              const choices = visibleModelChoices(models)
+              const response = await ask([
+                {
+                  id: 'cliworker_model',
+                  header: `${CLI_LABELS[cli]} 模型`,
+                  question: '选择模型',
+                  options: choices.map((model) => ({ label: model.label })),
+                },
+              ])
+              const answer = response.answers.find((item) => item.id === 'cliworker_model')
+              chosen =
+                answer?.custom === undefined && answer?.selected.length === 1
+                  ? choices.find((model) => model.label === answer.selected[0])
+                  : undefined
+              if (!chosen?.efforts?.length) throw new Error('请选择列表中的模型')
+            }
+            let effort: Effort | undefined = requestedEffort
+            if (effort === undefined) {
+              if (chosen.efforts!.length === 1) effort = chosen.efforts![0]
+              else {
+                const response = await ask([
+                  {
+                    id: 'cliworker_effort',
+                    header: '思考强度',
+                    question: `选择 ${chosen.label ?? displayModelName(chosen)} 的思考强度`,
+                    options: chosen.efforts!.map((item) => ({ label: effortLabel(item) })),
+                  },
+                ])
+                const answer = response.answers.find((item) => item.id === 'cliworker_effort')
+                effort =
+                  answer?.custom === undefined && answer?.selected.length === 1
+                    ? chosen.efforts!.find((item) => effortLabel(item) === answer.selected[0])
+                    : undefined
+              }
+            }
+            if (!effort || !chosen.efforts!.includes(effort)) throw new Error('请选择思考强度；任务尚未启动')
+            setup = {
+              preference: resolveModel(preferenceSchema.parse({ cli, model: chosen.id, effort }), models),
+              role: resolveDirectRole(offered, request.role),
+              binding,
+            }
+            selected = true
+          } else {
+            const choices = visibleModelChoices(models)
+            const response = await ask([
+              {
+                id: 'cliworker_model',
+                header: `${CLI_LABELS[cli]} 模型`,
+                question: reselect ? '模型目录已变化，原模型或思考强度已不可用，请重新选择' : '选择模型',
+                options: choices.map((model) => ({ label: model.label })),
+              },
+            ])
+            const answer = response.answers.find((item) => item.id === 'cliworker_model')
+            const chosen =
+              answer?.custom === undefined && answer?.selected.length === 1
+                ? choices.find((model) => model.label === answer.selected[0])
                 : undefined
-          const preference = resolveModel(preferenceSchema.parse({ cli, model: chosen.id, effort }), models)
-          setup = { preference, role: readRoleAnswer(offered, selection) ?? null, binding }
-          selected = true
+            if (!chosen?.efforts?.length) throw new Error('请选择列表中的模型')
+            const questions: AskUserQuestionItem[] = []
+            if (chosen.efforts.length > 1)
+              questions.push({
+                id: 'cliworker_effort',
+                header: '思考强度',
+                question: `选择 ${chosen.label} 的思考强度`,
+                options: chosen.efforts.map((effort) => ({ label: effortLabel(effort) })),
+              })
+            questions.push(roleQuestion(offered))
+            const selection = await ask(questions)
+            const effortAnswer = selection.answers.find((item) => item.id === 'cliworker_effort')
+            const effort =
+              chosen.efforts.length === 1
+                ? chosen.efforts[0]
+                : effortAnswer?.custom === undefined && effortAnswer?.selected.length === 1
+                  ? chosen.efforts.find((effort) => effortLabel(effort) === effortAnswer.selected[0])
+                  : undefined
+            const preference = resolveModel(preferenceSchema.parse({ cli, model: chosen.id, effort }), models)
+            setup = { preference, role: readRoleAnswer(offered, selection) ?? null, binding }
+            selected = true
+          }
         }
         // A remembered answer is never execution authority. Detect changes during any
         // question; an unasked setup was just checked, and launch checks it again.

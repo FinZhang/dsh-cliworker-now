@@ -23,9 +23,18 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { z } from 'zod'
-import { conversationTelemetrySchema, lastRunUsageSnapshotSchema, sessionUsageSchema } from './conversation-telemetry.ts'
+import {
+  conversationTelemetrySchema,
+  lastRunUsageSnapshotSchema,
+  sessionUsageSchema,
+} from './conversation-telemetry.ts'
 import { contextTelemetrySchema } from './context-telemetry.ts'
-import { LANGUAGE_PREFERENCES, MAX_CONCURRENT_LIMIT, MAX_TASK_TIME_LIMIT_MS, type CliSettings } from '../shared/cli-settings.ts'
+import {
+  LANGUAGE_PREFERENCES,
+  MAX_CONCURRENT_LIMIT,
+  MAX_TASK_TIME_LIMIT_MS,
+  type CliSettings,
+} from '../shared/cli-settings.ts'
 import { parseNativeResponse } from './native-response.mjs'
 import {
   RUNNING_MESSAGE_MODES,
@@ -108,6 +117,7 @@ const generalSettingsSchema = z.object({
   maxConcurrent: z.int().min(1).max(MAX_CONCURRENT_LIMIT).optional(),
   language: z.enum(LANGUAGE_PREFERENCES).optional(),
   isolatedParallelWrites: z.boolean().optional(),
+  unsafeParallelWrites: z.boolean().optional(),
   askBeforeDispatch: z.boolean().optional(),
   showDshSubagents: z.boolean().optional(),
   backgroundCliCheck: z.boolean().optional(),
@@ -126,7 +136,9 @@ const runningMessageSchema = z
   .strict()
 const workerSchema = z.object({
   runInitiator: z.enum(['agent', 'user', 'subagent']).optional(),
-  initiator: z.object({ kind: z.enum(['worker', 'subagent']), id: z.string().min(1), name: z.string().min(1) }).optional(),
+  initiator: z
+    .object({ kind: z.enum(['worker', 'subagent']), id: z.string().min(1), name: z.string().min(1) })
+    .optional(),
   id: z.uuid(),
   parentSessionId: z.string().min(1),
   formerParentSessionIds: z.array(z.string().min(1).max(256)).max(64).optional().catch(undefined),
@@ -150,19 +162,31 @@ const workerSchema = z.object({
   lastRunUsageSnapshot: lastRunUsageSnapshotSchema.optional().catch(undefined),
   contextTelemetry: contextTelemetrySchema.optional().catch(undefined),
   contextInvalidatedRunId: z.uuid().optional().catch(undefined),
-  harnessConversation: z.object({
-    sessionId: z.string().min(1),
-    parentSessionId: z.string().min(1),
-    mode: z.literal('continuable'),
-    capabilities: z.object({
-      send: z.boolean(), queue: z.boolean(), steer: z.boolean(), stop: z.boolean(),
-      model: z.boolean(), permission: z.boolean(), plan: z.boolean(), attachments: z.boolean(),
-      fork: z.boolean(), skills: z.boolean(), tools: z.boolean(),
-      // Bindings persisted before the feature bridge lack these keys.
-      forkEarlier: z.boolean().default(false), goal: z.boolean().default(false), feedback: z.boolean().default(false),
-    }),
-    reasons: z.record(z.string(), z.string()).optional(),
-  }).optional(),
+  harnessConversation: z
+    .object({
+      sessionId: z.string().min(1),
+      parentSessionId: z.string().min(1),
+      mode: z.literal('continuable'),
+      capabilities: z.object({
+        send: z.boolean(),
+        queue: z.boolean(),
+        steer: z.boolean(),
+        stop: z.boolean(),
+        model: z.boolean(),
+        permission: z.boolean(),
+        plan: z.boolean(),
+        attachments: z.boolean(),
+        fork: z.boolean(),
+        skills: z.boolean(),
+        tools: z.boolean(),
+        // Bindings persisted before the feature bridge lack these keys.
+        forkEarlier: z.boolean().default(false),
+        goal: z.boolean().default(false),
+        feedback: z.boolean().default(false),
+      }),
+      reasons: z.record(z.string(), z.string()).optional(),
+    })
+    .optional(),
   transport: z.string().min(1).max(128).optional(),
   goal: z
     .object({
@@ -187,7 +211,10 @@ const workerSchema = z.object({
       state: z.enum(['preparing', 'ready', 'merging', 'conflict', 'released']),
       path: z.string().min(1),
       createdAt: z.string().optional(),
-      conflicts: z.array(z.object({ path: z.string(), reason: z.string() })).max(200).optional(),
+      conflicts: z
+        .array(z.object({ path: z.string(), reason: z.string() }))
+        .max(200)
+        .optional(),
       skippedLinks: z.number().int().nonnegative().optional(),
       message: z.string().max(2000).optional(),
     })
@@ -203,19 +230,26 @@ const workerSchema = z.object({
 export const TOOL_COMMAND_LIMIT = 32768
 function clipToolCommand(command: string): string {
   if (command.length <= TOOL_COMMAND_LIMIT) return command
-  const end = /[\uD800-\uDBFF]/.test(command[TOOL_COMMAND_LIMIT - 1]) ? TOOL_COMMAND_LIMIT - 1 : TOOL_COMMAND_LIMIT
+  const end = /[\uD800-\uDBFF]/.test(command[TOOL_COMMAND_LIMIT - 1])
+    ? TOOL_COMMAND_LIMIT - 1
+    : TOOL_COMMAND_LIMIT
   return command.slice(0, end)
 }
 const eventSchema = z.object({
-  requestState: z.object({
-    nativeRunId: z.string().regex(/^[\w-]{1,256}$/),
-    sequence: z.number().int().safe().positive(),
-    phase: z.enum(['requesting', 'failed', 'completed']),
-    statusCode: z.number().int().min(100).max(599).optional(),
-    reason: z.string().regex(/^[a-z_]{1,80}$/).optional(),
-    retryCount: z.number().int().safe().nonnegative().optional(),
-    retryable: z.boolean().optional(),
-  }).optional(),
+  requestState: z
+    .object({
+      nativeRunId: z.string().regex(/^[\w-]{1,256}$/),
+      sequence: z.number().int().safe().positive(),
+      phase: z.enum(['requesting', 'failed', 'completed']),
+      statusCode: z.number().int().min(100).max(599).optional(),
+      reason: z
+        .string()
+        .regex(/^[a-z_]{1,80}$/)
+        .optional(),
+      retryCount: z.number().int().safe().nonnegative().optional(),
+      retryable: z.boolean().optional(),
+    })
+    .optional(),
   seq: z.number().int().positive(),
   runId: z.uuid(),
   time: z.string(),
@@ -229,11 +263,18 @@ const eventSchema = z.object({
   truncated: z.literal(true).optional(),
   outputBytes: z.number().int().safe().positive().optional(),
   notice: z.literal(true).optional(),
-  response: z.unknown().transform((value, context) => {
-    if (value === undefined) return undefined
-    try { return parseNativeResponse(value) }
-    catch { context.addIssue({ code: 'custom', message: 'Invalid native response metadata' }); return z.NEVER }
-  }).optional(),
+  response: z
+    .unknown()
+    .transform((value, context) => {
+      if (value === undefined) return undefined
+      try {
+        return parseNativeResponse(value)
+      } catch {
+        context.addIssue({ code: 'custom', message: 'Invalid native response metadata' })
+        return z.NEVER
+      }
+    })
+    .optional(),
   toolCall: z
     .object({
       callId: z.string().min(1).max(1024).optional(),
@@ -300,13 +341,17 @@ function processStartedAt(pid: number): number | undefined {
       // CIM reports every process's creation time, including services Get-Process may not open.
       const script =
         "$p=Get-CimInstance Win32_Process -Filter ('ProcessId=' + [int]$env:CWN_LOCK_PID); if($p){[DateTimeOffset]::new($p.CreationDate.ToUniversalTime()).ToUnixTimeMilliseconds()}"
-      const output = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-        encoding: 'utf8',
-        env: { ...process.env, CWN_LOCK_PID: String(pid) },
-        stdio: ['ignore', 'pipe', 'ignore'],
-        timeout: 15_000,
-        windowsHide: true,
-      })
+      const output = execFileSync(
+        'powershell.exe',
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, CWN_LOCK_PID: String(pid) },
+          stdio: ['ignore', 'pipe', 'ignore'],
+          timeout: 15_000,
+          windowsHide: true,
+        },
+      )
       const started = Number(output.trim())
       return Number.isSafeInteger(started) && started > 0 ? started : undefined
     }
@@ -461,9 +506,10 @@ export class WorkerStorage {
   private cleanupBlockPath(cli?: CliId): string {
     // Only a known read-only query boundary may choose this narrower scope.
     // Old unattributed/task markers retain their original global meaning.
-    return join(this.directory, cli === undefined
-      ? 'cleanup-blocked.json'
-      : `cleanup-blocked-${z.enum(CLI_IDS).parse(cli)}.json`)
+    return join(
+      this.directory,
+      cli === undefined ? 'cleanup-blocked.json' : `cleanup-blocked-${z.enum(CLI_IDS).parse(cli)}.json`,
+    )
   }
   constructor(readonly directory: string) {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -640,6 +686,7 @@ export class WorkerStorage {
         maxConcurrent: z.int().min(1).max(MAX_CONCURRENT_LIMIT).nullable().optional(),
         language: z.enum(LANGUAGE_PREFERENCES).nullable().optional(),
         isolatedParallelWrites: z.boolean().nullable().optional(),
+        unsafeParallelWrites: z.boolean().nullable().optional(),
         askBeforeDispatch: z.boolean().nullable().optional(),
         showDshSubagents: z.boolean().nullable().optional(),
         backgroundCliCheck: z.boolean().nullable().optional(),
@@ -891,7 +938,8 @@ export class WorkerStorage {
         break
       }
       rmSync(this.candidate, { force: true })
-      if (conflict !== 'live') throw new Error(`Invalid store lock; inspect ${conflict.invalid} before recovery`)
+      if (conflict !== 'live')
+        throw new Error(`Invalid store lock; inspect ${conflict.invalid} before recovery`)
       if (attempt >= 2) throw new Error('CLI Worker store is already owned by another Harness host')
       // Simultaneous claimants may both withdraw; a random pause breaks the tie.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 + Math.floor(Math.random() * 80))

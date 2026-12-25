@@ -347,6 +347,11 @@ export class CliWorkerService extends TypertRemoteService {
   async saveGeneralSettings(parentSessionId: string, patch: string, signal: AbortSignal): Promise<string> {
     return settings.saveGeneralSettings(this.host, parentSessionId, patch, signal)
   }
+  /** @param parentSessionId - Owning session. @param signal - Query lifetime. @returns Installed CLI plan-quota page JSON. */
+  @Remote('cliQuotas')
+  async cliQuotas(parentSessionId: string, signal: AbortSignal): Promise<string> {
+    return settings.cliQuotas(this.host, parentSessionId, signal)
+  }
   /** @param parentSessionId - Owning session. @param cli - Selected CLI. @param enabled - Allow new CLI operations. @param signal - Mutation admission lifetime. @returns Updated profile-wide CLI enablement JSON. */
   @Remote('setCliEnabled')
   async setCliEnabled(

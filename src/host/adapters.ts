@@ -17,7 +17,11 @@ import { discoverCodebuddyModels } from './codebuddy-account.ts'
 import { StringDecoder } from 'node:string_decoder'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isWorkBuddyCli, workbuddyVariant } from './workbuddy-variant.ts'
-import { findWorkBuddyWindowsCandidates, resolveWorkBuddyInstallation, WorkBuddyUnavailableError } from './workbuddy-installation.ts'
+import {
+  findWorkBuddyWindowsCandidates,
+  resolveWorkBuddyInstallation,
+  WorkBuddyUnavailableError,
+} from './workbuddy-installation.ts'
 import { readWorkBuddyMetadata } from './workbuddy-metadata.ts'
 import { qoderVariant } from './qoder-variant.ts'
 import { readClaudeOwnRoute, claudeNativeSettingsArguments } from './claude-own-route.ts'
@@ -29,11 +33,21 @@ import { agyBackgroundEnvironment } from './agy-background-environment.ts'
 import { discoverQoderModels } from './qoder-accounts.ts'
 import { discoverTraecnModels } from './traecn-accounts.ts'
 import { verifyTraecnExecutable } from './traecn-executable.ts'
-import { discoverFirstPartySources, discoverMimoModels, readFirstPartyModelSources } from './first-party-models.ts'
+import {
+  discoverFirstPartySources,
+  discoverMimoModels,
+  readFirstPartyModelSources,
+} from './first-party-models.ts'
 import { nativeAgyAccountIdentity } from './agy-windows-account.ts'
 import { extendedCatalog, isExtendedCli } from './extended-adapters.ts'
 import { ZCodeProtocol, managedZCodeEntry } from './zcode-adapter.ts'
-import { probeZCodeAppRuntime, setZCodeMigrationNotice, verifiedZCodeApp, zcodeMigrationDeferred, ZCODE_MIGRATION_PENDING_NOTICE } from './zcode-launch.ts'
+import {
+  probeZCodeAppRuntime,
+  setZCodeMigrationNotice,
+  verifiedZCodeApp,
+  zcodeMigrationDeferred,
+  ZCODE_MIGRATION_PENDING_NOTICE,
+} from './zcode-launch.ts'
 import { HermesProtocol } from './hermes-adapter.ts'
 import { GrokProtocol } from './grok-adapter.ts'
 import { OpenCodeProtocol } from './opencode-adapter.ts'
@@ -121,8 +135,7 @@ export const executableFor = (cli: CliId, config: RuntimeConfig): string => {
   if (configured) return configured
   if (isWorkBuddyCli(cli)) return cli
   if (cli === 'traecn') return 'traecli'
-  if (process.platform === 'win32')
-    return presentWindowsCliCandidate(cli) ?? windowsCliCommands(cli)[0]!
+  if (process.platform === 'win32') return presentWindowsCliCandidate(cli) ?? windowsCliCommands(cli)[0]!
   if (cli === 'codebuddy' || cli === 'doubao') return cli
   if (cli === 'antigravity') return config.executable
   if (cli === 'zcode') return zcodeDefaultEntry()
@@ -154,7 +167,7 @@ export async function captureCatalogMetadata(
   return output
 }
 
-async function captureCliMetadata(
+export async function captureCliMetadata(
   backend: ProcessBackend,
   config: RuntimeConfig,
   argv: string[],
@@ -204,8 +217,11 @@ async function captureCliMetadata(
       // A completed query gets a brief natural-exit window. Cleanup has its own deadline.
       if (finished && !control.aborted) {
         const natural = AbortSignal.timeout(METADATA_EXIT_GRACE_MS)
-        try { exited = await abortable(process.waitForExit(natural), natural) }
-        catch (error) { if (!natural.aborted || error !== natural.reason) throw error }
+        try {
+          exited = await abortable(process.waitForExit(natural), natural)
+        } catch (error) {
+          if (!natural.aborted || error !== natural.reason) throw error
+        }
       }
       const cleanup = AbortSignal.timeout(config.graceMs + METADATA_EXIT_GRACE_MS)
       if (!exited) {
@@ -309,7 +325,10 @@ export async function readDoubaoVersion(
   return output
 }
 
-export function classifyDoubaoAccount(exitCode: number | null, stderr: string): Pick<AccountStatus, 'state' | 'summary' | 'verification'> {
+export function classifyDoubaoAccount(
+  exitCode: number | null,
+  stderr: string,
+): Pick<AccountStatus, 'state' | 'summary' | 'verification'> {
   if (exitCode === 0) return { state: 'authenticated', summary: '已登录', verification: 'cli' }
   for (const line of stderr.split(/\r?\n/)) {
     const error = /^(login_required|conflict)(?:\s*[:：]\s*(.*))?$/.exec(line.trim())
@@ -321,13 +340,18 @@ export function classifyDoubaoAccount(exitCode: number | null, stderr: string): 
         verification: 'cli',
       }
     }
-    if (error?.[1] === 'conflict') return { state: 'unknown', summary: '豆包 CLI 正在切换账号，请稍后重试', verification: 'cli' }
+    if (error?.[1] === 'conflict')
+      return { state: 'unknown', summary: '豆包 CLI 正在切换账号，请稍后重试', verification: 'cli' }
   }
   return { state: 'unknown', summary: '豆包 CLI 登录状态未知，请在原生终端检查' }
 }
 
 export async function readDoubaoAccount(
-  backend: ProcessBackend, config: RuntimeConfig, executable: string, cwd: string, signal: AbortSignal,
+  backend: ProcessBackend,
+  config: RuntimeConfig,
+  executable: string,
+  cwd: string,
+  signal: AbortSignal,
 ) {
   // Successful stdout carries personal IDs. Drain it as raw bytes.
   const { output, exitCode } = await captureDoubaoMetadata(
@@ -343,7 +367,11 @@ export async function readDoubaoAccount(
   return classifyDoubaoAccount(exitCode, output)
 }
 export async function discoverDoubaoCatalog(
-  backend: ProcessBackend, config: RuntimeConfig, executable: string, cwd: string, signal: AbortSignal,
+  backend: ProcessBackend,
+  config: RuntimeConfig,
+  executable: string,
+  cwd: string,
+  signal: AbortSignal,
 ): Promise<Catalog> {
   const { output, exitCode } = await captureDoubaoMetadata(
     backend,
@@ -372,15 +400,27 @@ export async function catalogFor(
     if (status.state !== 'authenticated') throw new Error(status.summary)
     return discoverDoubaoCatalog(backend, config, executable, cwd, signal)
   }
-  if (cli === 'codebuddy') return { cli, models: await discoverCodebuddyModels(backend, config, executable, signal, { project: cwd }),
-    notice: 'CodeBuddy 原生账号模型目录；调用权限以实际请求为准' }
-  if (cli === 'traecn') return { cli, models: await discoverTraecnModels(backend, config, executable, cwd, signal),
-    notice: 'TRAE CN 原生账号模型目录；不提供强度选择' }
+  if (cli === 'codebuddy')
+    return {
+      cli,
+      models: await discoverCodebuddyModels(backend, config, executable, signal, { project: cwd }),
+      notice: 'CodeBuddy 原生账号模型目录；调用权限以实际请求为准',
+    }
+  if (cli === 'traecn')
+    return {
+      cli,
+      models: await discoverTraecnModels(backend, config, executable, cwd, signal),
+      notice: 'TRAE CN 原生账号模型目录；不提供强度选择',
+    }
   if (isWorkBuddyCli(cli)) {
     const { models } = await readWorkBuddyMetadata(cli, executable, cwd, signal)
-    return { cli, models, notice: `${workbuddyVariant(cli).label} 原生账号模型目录；试验性：依赖 WorkBuddy 桌面端非公开接口` }
+    return {
+      cli,
+      models,
+      notice: `${workbuddyVariant(cli).label} 原生账号模型目录；试验性：依赖 WorkBuddy 桌面端非公开接口`,
+    }
   }
-  if ((cli === 'qoder' || cli === 'qodercn')) {
+  if (cli === 'qoder' || cli === 'qodercn') {
     const models = await discoverQoderModels(backend, config, executable, cwd, signal, cli)
     if (!models.length) throw new Error(`${qoderVariant(cli).label} 当前账号暂无可确认模型，请登录或刷新`)
     return { cli, models, notice: `${qoderVariant(cli).label} 原生账号模型目录；调用权限以实际请求为准` }
@@ -416,7 +456,13 @@ export async function catalogFor(
     const relay = (await readCodexCustomRouteVersion(cwd, signal)) !== undefined
     const models = await discoverCodexModels(backend, config, executable, cwd, signal)
     if (!models.length) throw new Error('Codex 当前账号暂无可确认模型，请刷新')
-    return { cli, models, notice: relay ? 'Codex 自定义路由模型；来自 Codex 自带列表，中转是否支持以实际调用为准' : '当前账号可用模型' }
+    return {
+      cli,
+      models,
+      notice: relay
+        ? 'Codex 自定义路由模型；来自 Codex 自带列表，中转是否支持以实际调用为准'
+        : '当前账号可用模型',
+    }
   }
   if (cli === 'mimo') {
     const { models, stale } = await discoverMimoModels(
@@ -507,10 +553,16 @@ export function validatePreference(preference: Preference, catalog: Catalog): vo
   if (cliOf(preference) !== catalog.cli) throw new Error('CLI 配置不匹配')
   resolveModel(preference, catalog.models)
 }
-export function doubaoPermissionArguments(mode: TaskMode, access?: NativeAccess, platform: NodeJS.Platform = process.platform): string[] {
+export function doubaoPermissionArguments(
+  mode: TaskMode,
+  access?: NativeAccess,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
   if (mode === 'plan') throw new Error('豆包 CLI 不支持规划模式')
   if (access === 'read-only') return ['--permission-mode', platform === 'win32' ? 'ask_risky' : 'ask_always']
-  return access === 'danger-full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['--permission-mode', 'always_allow']
+  return access === 'danger-full-access'
+    ? ['--dangerously-bypass-approvals-and-sandbox']
+    : ['--permission-mode', 'always_allow']
 }
 
 export function workerArguments(
@@ -549,10 +601,17 @@ export function workerArguments(
     if (!nativeTransport) throw new Error('CodeBuddy 必须通过原生 ACP 桥运行')
     return [executable, '--acp']
   }
-  if ((cli === 'qoder' || cli === 'qodercn')) {
+  if (cli === 'qoder' || cli === 'qodercn') {
     if (!nativeTransport) throw new Error('Qoder 仅支持已确认的原生 ACP 通信，请新建任务')
     if (mode === 'plan') throw new Error('Qoder 当前 ACP 未公开只读规划模式，无法安全执行规划任务')
-    return [executable, '--acp', '--permission-mode', access === 'read-only' ? 'default' : access === 'danger-full-access' ? 'bypass_permissions' : 'auto', '--model', preference.model]
+    return [
+      executable,
+      '--acp',
+      '--permission-mode',
+      access === 'read-only' ? 'default' : access === 'danger-full-access' ? 'bypass_permissions' : 'auto',
+      '--model',
+      preference.model,
+    ]
   }
   if (cli === 'codex')
     return [
@@ -569,7 +628,12 @@ export function workerArguments(
       `sandbox_mode=${JSON.stringify(mode === 'plan' ? 'read-only' : (access ?? 'workspace-write'))}`,
       '-c',
       `approval_policy=${JSON.stringify(mode === 'plan' || !access || access === 'danger-full-access' ? 'never' : 'on-request')}`,
-      ...(mode !== 'plan' && access ? ['-c', `approvals_reviewer=${JSON.stringify(access === 'workspace-write' ? 'auto_review' : 'user')}`] : []),
+      ...(mode !== 'plan' && access
+        ? [
+            '-c',
+            `approvals_reviewer=${JSON.stringify(access === 'workspace-write' ? 'auto_review' : 'user')}`,
+          ]
+        : []),
       task,
     ]
   if (cli === 'claude')
@@ -584,7 +648,15 @@ export function workerArguments(
       preference.model,
       ...(preference.effort !== 'default' ? ['--effort', preference.effort] : []),
       '--permission-mode',
-      mode === 'plan' ? 'plan' : access === 'danger-full-access' ? 'bypassPermissions' : access === 'read-only' ? 'manual' : access === 'workspace-write' ? 'auto' : 'acceptEdits',
+      mode === 'plan'
+        ? 'plan'
+        : access === 'danger-full-access'
+          ? 'bypassPermissions'
+          : access === 'read-only'
+            ? 'manual'
+            : access === 'workspace-write'
+              ? 'auto'
+              : 'acceptEdits',
       ...(conversationId ? ['--resume', conversationId] : []),
       task,
     ]
@@ -629,7 +701,7 @@ export function protocolFor(
   if (cli === 'harness') throw new Error('Harness CLI 已移除，历史记录仅供查看')
   if (cli === 'traecn') throw new Error('TRAE CN 必须通过原生 ACP 桥运行')
   if (isWorkBuddyCli(cli)) throw new Error('WorkBuddy 必须通过原生 ACP 桥运行')
-  if ((cli === 'qoder' || cli === 'qodercn')) throw new Error('Qoder 必须通过原生 ACP 桥运行')
+  if (cli === 'qoder' || cli === 'qodercn') throw new Error('Qoder 必须通过原生 ACP 桥运行')
   if (cli === 'zcode') return new ZCodeProtocol(emit, identify, maxLineBytes, expectedModel)
   if (cli === 'hermes') return new HermesProtocol(emit, identify, maxLineBytes)
   if (cli === 'grok') return new GrokProtocol(emit, identify, maxLineBytes)
@@ -643,7 +715,9 @@ export function protocolFor(
 export function configuredCliExecutable(cli: CliId, config: RuntimeConfig): string | undefined {
   if (cli === 'harness') return undefined
   const value = cli === 'antigravity' ? config.executable : config[`${cli}Executable`]
-  return value && value !== (cli === 'antigravity' ? 'agy' : cli === 'traecn' ? 'traecli' : cli) ? value : undefined
+  return value && value !== (cli === 'antigravity' ? 'agy' : cli === 'traecn' ? 'traecli' : cli)
+    ? value
+    : undefined
 }
 
 function configWithExecutable(cli: CliId, config: RuntimeConfig, path: string): RuntimeConfig {
@@ -654,8 +728,9 @@ function stableCodebuddyExecutable(path: string): string {
   const native = codebuddyNativeLayout(path)
   if (!native?.versioned) return path
   const target = codebuddyNativeLayout(realpathSync(native.stableEntry))
-  const fold = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value
-  if (!target || fold(target.root) !== fold(native.root)) throw new Error('CodeBuddy 原生稳定入口已改变，请重新检查安装路径')
+  const fold = (value: string) => (process.platform === 'win32' ? value.toLowerCase() : value)
+  if (!target || fold(target.root) !== fold(native.root))
+    throw new Error('CodeBuddy 原生稳定入口已改变，请重新检查安装路径')
   accessSync(native.stableEntry, constants.R_OK)
   if (!statSync(native.stableEntry).isFile()) throw new Error('CodeBuddy 原生稳定入口不是文件')
   return native.stableEntry
@@ -671,11 +746,17 @@ export async function resolveCliExecutable(
 ): Promise<string> {
   signal.throwIfAborted()
   const store = config.cliExecutablePaths
-  if (!store || cli === 'harness') return resolveUncachedCliExecutable(cli, backend, config, signal, false, undefined, options.management)
+  if (!store || cli === 'harness')
+    return resolveUncachedCliExecutable(cli, backend, config, signal, false, undefined, options.management)
   let entry = store.read(cli)
   const deployment = configuredCliExecutable(cli, config)
-  const nativeEntry = cli === 'codebuddy' && entry?.mode === 'auto' && !deployment && codebuddyNativeLayout(entry.path)?.versioned
-    ? stableCodebuddyExecutable(entry.path) : undefined
+  const nativeEntry =
+    cli === 'codebuddy' &&
+    entry?.mode === 'auto' &&
+    !deployment &&
+    codebuddyNativeLayout(entry.path)?.versioned
+      ? stableCodebuddyExecutable(entry.path)
+      : undefined
   if (entry?.mode === 'auto' && !deployment) {
     let present: boolean
     try {
@@ -692,14 +773,19 @@ export async function resolveCliExecutable(
   }
   const revision = store.revision(cli)
   const migrate = entry?.mode === 'auto' && !deployment && isVersionedAutoEntry(cli, entry.path)
-  let selected = entry?.mode === 'manual' ? entry.path : nativeEntry ?? (deployment || migrate ? undefined : entry?.path)
+  let selected =
+    entry?.mode === 'manual' ? entry.path : (nativeEntry ?? (deployment || migrate ? undefined : entry?.path))
   // An automatic record of the old private runtime moves to the desktop app's
   // own CLI once that app proves its identity and starts; otherwise it stays.
   // A read-only (cli-management identity) pass and a held maintenance operation
   // never migrate: an update is verified against the installation it started on.
   if (
-    cli === 'zcode' && entry?.mode === 'auto' && !deployment && sameZCodeEntry(entry.path, managedZCodeEntry()) &&
-    !options.readOnly && !config.cliMaintenance?.isHeld('zcode')
+    cli === 'zcode' &&
+    entry?.mode === 'auto' &&
+    !deployment &&
+    sameZCodeEntry(entry.path, managedZCodeEntry()) &&
+    !options.readOnly &&
+    !config.cliMaintenance?.isHeld('zcode')
   )
     selected = (await migratedZCodeEntry(backend, config, signal, options.management)) ?? entry.path
   let discovered: string | undefined
@@ -709,7 +795,9 @@ export async function resolveCliExecutable(
     selected ? configWithExecutable(cli, config, selected) : config,
     signal,
     entry?.mode === 'auto' && !deployment,
-    path => { discovered = path },
+    (path) => {
+      discovered = path
+    },
     options.management,
   )
   // The launch probe is awaited before the revision is validated: nothing below
@@ -723,17 +811,40 @@ export async function resolveCliExecutable(
     if (current?.mode === 'auto' && current.path === discovered && entry?.mode !== 'manual') return result
     throw new Error('CLI 路径已更新，请刷新后重试')
   }
-  if (!options.readOnly && entry?.mode !== 'manual' && !deployment && !store.remember(cli, discovered ?? result, revision))
+  if (
+    !options.readOnly &&
+    entry?.mode !== 'manual' &&
+    !deployment &&
+    !store.remember(cli, discovered ?? result, revision)
+  )
     throw new Error('CLI 路径已更新，请刷新后重试')
   return result
 }
 
 const sameZCodeEntry = (left: string, right: string) =>
-  process.platform === 'win32' ? left.replace(/\\/g, '/').toLowerCase() === right.replace(/\\/g, '/').toLowerCase() : left === right
+  process.platform === 'win32'
+    ? left.replace(/\\/g, '/').toLowerCase() === right.replace(/\\/g, '/').toLowerCase()
+    : left === right
 /** One read-only `--version` per installed app build; decides app runtime or Host Node. */
-async function probeZCodeRuntime(executable: string, backend: ProcessBackend, config: RuntimeConfig, signal: AbortSignal) {
-  return probeZCodeAppRuntime(executable, (argv, env) =>
-    captureCatalogMetadata(backend, { ...config, maxRunBytes: Math.min(config.maxRunBytes, 65_536) }, argv, homedir(), signal, env), signal)
+async function probeZCodeRuntime(
+  executable: string,
+  backend: ProcessBackend,
+  config: RuntimeConfig,
+  signal: AbortSignal,
+) {
+  return probeZCodeAppRuntime(
+    executable,
+    (argv, env) =>
+      captureCatalogMetadata(
+        backend,
+        { ...config, maxRunBytes: Math.min(config.maxRunBytes, 65_536) },
+        argv,
+        homedir(),
+        signal,
+        env,
+      ),
+    signal,
+  )
 }
 /**
  * Where an automatic record of the old private runtime should point now.
@@ -749,13 +860,22 @@ async function migratedZCodeEntry(
   if (zcodeMigrationDeferred()) return undefined
   let candidate: string | undefined
   try {
-    candidate = await resolveUncachedCliExecutable('zcode', backend, config, signal, true, undefined, management)
+    candidate = await resolveUncachedCliExecutable(
+      'zcode',
+      backend,
+      config,
+      signal,
+      true,
+      undefined,
+      management,
+    )
   } catch (error) {
     if (error instanceof ProcessCleanupUnconfirmedError) throw error
     signal.throwIfAborted()
   }
   if (
-    candidate && !sameZCodeEntry(candidate, managedZCodeEntry()) &&
+    candidate &&
+    !sameZCodeEntry(candidate, managedZCodeEntry()) &&
     (await verifiedZCodeApp(candidate)) &&
     (await probeZCodeRuntime(candidate, backend, config, signal))?.ok
   ) {
@@ -785,10 +905,18 @@ async function resolveUncachedCliExecutable(
     } catch (error) {
       // A user-chosen install folder (e.g. D:\Software\workbuddy) is only in the
       // uninstall registration. Explicit paths never fall back.
-      if (manualPath || process.platform !== 'win32' || !(error instanceof WorkBuddyUnavailableError)) throw error
+      if (manualPath || process.platform !== 'win32' || !(error instanceof WorkBuddyUnavailableError))
+        throw error
       signal.throwIfAborted()
       const candidates = await findWorkBuddyWindowsCandidates(
-        (argv, cwd) => captureCatalogMetadata(backend, { ...config, maxRunBytes: Math.min(config.maxRunBytes, 65_536) }, argv, cwd, signal),
+        (argv, cwd) =>
+          captureCatalogMetadata(
+            backend,
+            { ...config, maxRunBytes: Math.min(config.maxRunBytes, 65_536) },
+            argv,
+            cwd,
+            signal,
+          ),
         signal,
       ).catch(() => [] as string[])
       signal.throwIfAborted()
@@ -803,7 +931,11 @@ async function resolveUncachedCliExecutable(
   const explicit = !!configuredCliExecutable(cli, config)
   const desktopCli = process.platform === 'win32' && (cli === 'zcode' || cli === 'opencode')
   let resolved: string
-  if ((isExtendedCli(cli) || cli === 'codebuddy' || (cli === 'qoder' || cli === 'qodercn')) && /\.[cm]?js$/.test(executable) && existsSync(executable)) {
+  if (
+    (isExtendedCli(cli) || cli === 'codebuddy' || cli === 'qoder' || cli === 'qodercn') &&
+    /\.[cm]?js$/.test(executable) &&
+    existsSync(executable)
+  ) {
     // JavaScript launchers run through Node and need readability, not an executable bit.
     // A directory ending in .js is a broken configuration, not an installed CLI.
     if (!statSync(executable).isFile()) throw new Error('CLI 脚本路径不是普通文件')
@@ -814,18 +946,35 @@ async function resolveUncachedCliExecutable(
       try {
         return await backend.resolveExecutable(executable)
       } catch (error: any) {
-        if (process.platform === 'darwin' && cli === 'codebuddy' && executable === 'codebuddy' && !explicit &&
-            (error instanceof SubprocessExecutableNotFoundError || ['ENOENT', 'ENOTDIR'].includes(error.code))) {
-          for (const path of ['/opt/homebrew/bin/codebuddy', '/usr/local/bin/codebuddy', join(homedir(), '.local/bin/codebuddy')]) {
+        if (
+          process.platform === 'darwin' &&
+          cli === 'codebuddy' &&
+          executable === 'codebuddy' &&
+          !explicit &&
+          (error instanceof SubprocessExecutableNotFoundError || ['ENOENT', 'ENOTDIR'].includes(error.code))
+        ) {
+          for (const path of [
+            '/opt/homebrew/bin/codebuddy',
+            '/usr/local/bin/codebuddy',
+            join(homedir(), '.local/bin/codebuddy'),
+          ]) {
             signal.throwIfAborted()
-            try { return await backend.resolveExecutable(path) }
-            catch (candidate: any) {
-              if (!(candidate instanceof SubprocessExecutableNotFoundError) && !['ENOENT', 'ENOTDIR'].includes(candidate.code)) throw candidate
+            try {
+              return await backend.resolveExecutable(path)
+            } catch (candidate: any) {
+              if (
+                !(candidate instanceof SubprocessExecutableNotFoundError) &&
+                !['ENOENT', 'ENOTDIR'].includes(candidate.code)
+              )
+                throw candidate
             }
           }
         }
-        if (cli === 'doubao' && !explicit &&
-          (error instanceof SubprocessExecutableNotFoundError || ['ENOENT', 'ENOTDIR'].includes(error.code))) {
+        if (
+          cli === 'doubao' &&
+          !explicit &&
+          (error instanceof SubprocessExecutableNotFoundError || ['ENOENT', 'ENOTDIR'].includes(error.code))
+        ) {
           const candidates = [
             ...(process.platform === 'darwin' ? ['/opt/homebrew/bin/doubao', '/usr/local/bin/doubao'] : []),
             doubaoCurrentEntry(),
@@ -834,11 +983,16 @@ async function resolveUncachedCliExecutable(
             signal.throwIfAborted()
             if (entryPresent(path)) return backend.resolveExecutable(path)
           }
-          if (process.platform !== 'win32') throw new DoubaoInstallationError(DOUBAO_NOT_FOUND, false, 'not-installed')
+          if (process.platform !== 'win32')
+            throw new DoubaoInstallationError(DOUBAO_NOT_FOUND, false, 'not-installed')
         }
         // Only an absent default PATH entry can use the legacy private install.
-        if (cli === 'traecn' && process.platform !== 'win32' && !explicit &&
-          (error instanceof SubprocessExecutableNotFoundError || ['ENOENT', 'ENOTDIR'].includes(error.code)))
+        if (
+          cli === 'traecn' &&
+          process.platform !== 'win32' &&
+          !explicit &&
+          (error instanceof SubprocessExecutableNotFoundError || ['ENOENT', 'ENOTDIR'].includes(error.code))
+        )
           return backend.resolveExecutable(join(homedir(), '.local/bin/traecli'))
         // A broken or incompatible native/configured entry must remain an error.
         if (cli === 'pi' && executable === 'pi' && ['ENOENT', 'ENOTDIR'].includes(error.code)) {
@@ -869,31 +1023,53 @@ async function resolveUncachedCliExecutable(
       const absent =
         error instanceof SubprocessExecutableNotFoundError || ['ENOENT', 'ENOTDIR'].includes(error.code)
       const refreshPath =
-        process.platform === 'win32' && cli !== 'harness' && !explicit &&
-        executable === windowsCliCommands(cli)[0] && absent
+        process.platform === 'win32' &&
+        cli !== 'harness' &&
+        !explicit &&
+        executable === windowsCliCommands(cli)[0] &&
+        absent
       const refreshed = refreshPath
         ? await findWindowsPathCommand(
             windowsCliCommands(cli),
-            (argv, cwd) => captureCatalogMetadata(
-              backend, { ...config, maxRunBytes: Math.min(config.maxRunBytes, 131_072) }, argv, cwd, signal,
-            ),
+            (argv, cwd) =>
+              captureCatalogMetadata(
+                backend,
+                { ...config, maxRunBytes: Math.min(config.maxRunBytes, 131_072) },
+                argv,
+                cwd,
+                signal,
+              ),
             signal,
           )
         : undefined
       signal.throwIfAborted()
       if (refreshed) {
         const entry = validateWindowsCliCandidate(cli as Exclude<CliId, 'harness'>, refreshed)
-        resolved = /\.[cm]?js$/i.test(entry) ? entry : await pathLookup(() => backend.resolveExecutable(entry))
+        resolved = /\.[cm]?js$/i.test(entry)
+          ? entry
+          : await pathLookup(() => backend.resolveExecutable(entry))
       } else if (refreshPath && cli === 'doubao')
         throw new DoubaoInstallationError(DOUBAO_NOT_FOUND, false, 'not-installed')
-      else if (refreshPath && cli === 'traecn')
-        throw new WindowsCliNotFoundError('traecn')
+      else if (refreshPath && cli === 'traecn') throw new WindowsCliNotFoundError('traecn')
       else if (refreshPath && cli === 'hermes' && hasWindowsHermesInstallDirectory())
-        throw new WindowsCliInstallationError('检测到 Hermes 安装目录，但未找到可用 CLI 入口，请完成安装或配置已有入口')
-      else if (process.platform === 'win32' && (cli === 'qoder' || cli === 'qodercn') && executable === qoderVariant(cli).executable && !explicit && absent) {
-        try { resolved = await pathLookup(() => backend.resolveExecutable(cli)) } catch (legacy: any) {
+        throw new WindowsCliInstallationError(
+          '检测到 Hermes 安装目录，但未找到可用 CLI 入口，请完成安装或配置已有入口',
+        )
+      else if (
+        process.platform === 'win32' &&
+        (cli === 'qoder' || cli === 'qodercn') &&
+        executable === qoderVariant(cli).executable &&
+        !explicit &&
+        absent
+      ) {
+        try {
+          resolved = await pathLookup(() => backend.resolveExecutable(cli))
+        } catch (legacy: any) {
           signal.throwIfAborted()
-          if (legacy instanceof SubprocessExecutableNotFoundError || ['ENOENT', 'ENOTDIR'].includes(legacy.code))
+          if (
+            legacy instanceof SubprocessExecutableNotFoundError ||
+            ['ENOENT', 'ENOTDIR'].includes(legacy.code)
+          )
             throw new WindowsCliNotFoundError(cli)
           throw legacy
         }
@@ -913,7 +1089,8 @@ async function resolveUncachedCliExecutable(
         signal.throwIfAborted()
         // No desktop installation anywhere: the private runtime earlier versions
         // deployed is the last candidate, never preferred over an app.
-        const legacy = !entry && cli === 'zcode' && entryPresent(managedZCodeEntry()) ? managedZCodeEntry() : undefined
+        const legacy =
+          !entry && cli === 'zcode' && entryPresent(managedZCodeEntry()) ? managedZCodeEntry() : undefined
         if (!entry && !legacy) throw new WindowsCliNotFoundError(cli)
         // The helper already checked the current, readable CJS file. Do not
         // ask PATH to rediscover it or interpret a Desktop executable as a task.
@@ -973,8 +1150,10 @@ async function resolveUncachedCliExecutable(
   }
   if (cli === 'traecn') return verifyTraecnExecutable(resolved, backend, config, signal)
   if (cli === 'pi' || cli === 'omp')
-    return verifyPiOmpExecutable(cli, resolved, (argv, cwd, env) =>
-      captureCatalogMetadata(backend, config, argv, cwd, signal, env),
+    return verifyPiOmpExecutable(
+      cli,
+      resolved,
+      (argv, cwd, env) => captureCatalogMetadata(backend, config, argv, cwd, signal, env),
       config.stateDirectory,
     )
   return resolved

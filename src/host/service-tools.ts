@@ -2,6 +2,7 @@ import { readOnlyDispatchError } from './read-only-dispatch.ts'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { workerName } from '../shared/types.ts'
 import { assertDshAgentName } from '../shared/agent-names.ts'
+import { visibleModelChoices } from '../shared/model-presentation.ts'
 import { integrationReport, isolationGuidance, readResolutions } from './isolated-merge-decisions.ts'
 import {
   CLI_NAME_GUIDANCE,
@@ -12,6 +13,8 @@ import {
 } from './routing.ts'
 import { waitForInput } from './service-errors.ts'
 import type { ServiceContext } from './service-context.ts'
+import type { DirectDispatch } from './service-dispatch.ts'
+import { NO_ROLE_LABEL } from './roles.ts'
 
 export function registerTools(this: ServiceContext): void {
   const output = {
@@ -50,8 +53,61 @@ export function registerTools(this: ServiceContext): void {
     () =>
       this.ctx.tools.register(
         defineTool({
+          name: 'cliworker_catalog',
+          description:
+            '只读列出指定 CLI 在当前项目目录下可用的模型、每个模型的思考强度与模型变体 ID，以及角色预设；用于在 cliworker_start 中直接指定 model、reasoning_effort 和 role。只读：不派遣任务、不保存或修改选型、不弹问题卡。',
+          parameters: {
+            cli: {
+              type: 'string',
+              required: true,
+              description:
+                'CLI 规范 ID 或别名。多版本统称（泛称 qoder / WorkBuddy）需先明确具体版本，如 qodercn 或 workbuddycn。',
+            },
+          },
+          output,
+          isConcurrencySafe: () => true,
+          execute: async (args, exec) => {
+            if (!exec.agent) throw new Error('A parent Agent is required')
+            const parent = await this.dispatchSubject(exec.agent)
+            this.assertExecution(parent, true)
+            if (isGenericWorkBuddyName(args.cli) || isGenericQoderName(args.cli))
+              throw new Error('该名称为多版本 CLI 统称，请先明确具体版本后再查询目录')
+            const cli = requireCliName(args.cli)
+            this.runtime.assertCliEnabled(cli)
+            const signal = AbortSignal.any([exec.signal, this.disposed.signal])
+            const project = this.project(parent)
+            const { catalog } = await this.queryCatalog(
+              cli,
+              this.backend,
+              this.options,
+              project,
+              signal,
+              undefined,
+              parent,
+            )
+            signal.throwIfAborted()
+            const models = visibleModelChoices(catalog.models).map((model) => ({
+              id: model.id,
+              label: model.label,
+              efforts: model.efforts ?? [],
+              ...(model.variants && Object.keys(model.variants).length ? { variants: model.variants } : {}),
+            }))
+            const rolePresets = this.runtime.storage.rolePresets().map((preset) => ({
+              id: preset.id,
+              name: preset.name,
+            }))
+            return JSON.stringify({ cli, models, rolePresets, noRoleLabel: NO_ROLE_LABEL })
+          },
+        }),
+      ),
+    'cliworker:catalog',
+  )
+  this.ctx.effect(
+    () =>
+      this.ctx.tools.register(
+        defineTool({
           name: 'cliworker_start',
-          description: `用户明确要求“调用 agy cli”或“用 glm cli 完成任务”时，调用本工具打开 CLI Worker 的选型流程。只需提供 CLI、任务标题和任务内容；模型、思考强度与角色由插件收集，完成选型前不会启动任务，不要把它们当作调用本工具的前置输入。${CLI_NAME_GUIDANCE}。泛称 qoder / WorkBuddy 在双版本均安装时先通过原生询问选择版本。Host 在首次选择模型、思考强度与角色，或同项目新对话确认是否沿用时提问；同对话后续不重复。不要提前自行提问或增加确认，不代答。返回后台 job、worker ID、agentName 与 permission（本轮实际权限档位；未选过档位的 Worker 跟随主对话权限预设），向用户说明权限时以 permission 为准，不要自行推断。主对话的直接子 Agent（包括 CLI Worker）可同级派遣，新 Worker 归属主对话并与发起者同级；发起者不提供模型、强度、角色或会话 ID，每个主对话最多 6 个未结束的子 Agent 派遣。主对话的已有智能体续聊用 cliworker_followup；除泛称 qoder / WorkBuddy 的双版本选择外，其他歧义返回简短候选错误，不启动、不额外发问题卡。`,
+          description: `用户明确要求“调用 agy cli”或“用 glm cli 完成任务”时，调用本工具启动 CLI Worker。cli、title、prompt 必填；模型、思考强度与角色默认由插件选型流程收集，完成选型前不会启动任务。如果用户明确指定了模型或思考强度，先用只读 cliworker_catalog 查询该 CLI 当前项目目录，再把 model 与 reasoning_effort 一起传入（role 可选，省略或传“不使用角色预设”表示不使用角色预设）。两者同时提供时跳过选型卡并写入本对话记录；只提供其中一个时仍弹卡补齐。${CLI_NAME_GUIDANCE}。泛称 qoder / WorkBuddy 在双版本均安装时先通过原生询问选择版本。Host 在首次选择模型、思考强度与角色，或同项目新对话确认是否沿用时提问；同对话后续不重复。不要提前自行提问或增加确认，不代答。返回后台 job、worker ID、agentName 与 permission（本轮实际权限档位；未选过档位的 Worker 跟随主对话权限预设），向用户说明权限时以 permission 为准，不要自行推断。主对话的直接子 Agent（包括 CLI Worker）可同级派遣，新 Worker 归属主对话并与发起者同级；发起者不提供模型、强度、角色或会话 ID，每个主对话最多 6 个未结束的子 Agent 派遣。主对话的已有智能体续聊用 cliworker_followup；除泛称 qoder / WorkBuddy 的双版本选择外，其他歧义返回简短候选错误，不启动、不额外发问题卡。`,
           parameters: {
             cli: {
               type: 'string',
@@ -69,6 +125,20 @@ export function registerTools(this: ServiceContext): void {
               type: 'boolean',
               description:
                 'Use native read-only/plan mode; unsupported by Kimi print mode. Omit or false for coding.',
+            },
+            model: {
+              type: 'string',
+              description:
+                '可选。用户明确指定的模型 ID、模型变体 ID 或目录中的显示名；先用 cliworker_catalog 查询本 CLI 当前项目目录。与 reasoning_effort 同时提供时跳过选型卡；只提供其中一个时仍弹卡补齐。',
+            },
+            reasoning_effort: {
+              type: 'string',
+              description:
+                '可选。用户明确指定的思考强度，取 cliworker_catalog 返回的该模型 efforts 之一（如 default、low、medium、high、xhigh、max）。与 model 同时提供时跳过思考强度选择卡。',
+            },
+            role: {
+              type: 'string',
+              description: '可选。角色预设名称或 id；省略、空串或“不使用角色预设”表示不使用角色预设。',
             },
           },
           output,
@@ -90,12 +160,22 @@ export function registerTools(this: ServiceContext): void {
             if (isGenericQoderName(args.cli))
               cli = await this.chooseQoderVariant(parent, exec.signal, args.cli, questionAgent, initiator)
             const agentName = args.agent_name === undefined ? undefined : assertDshAgentName(args.agent_name)
+            const direct: DirectDispatch | undefined =
+              initiator !== undefined ||
+              (args.model === undefined && args.reasoning_effort === undefined && args.role === undefined)
+                ? undefined
+                : {
+                    ...(args.model !== undefined ? { model: args.model } : {}),
+                    ...(args.reasoning_effort !== undefined ? { effort: args.reasoning_effort } : {}),
+                    ...(args.role !== undefined ? { role: args.role } : {}),
+                  }
             const setup = await this.chooseDispatch(
               parent,
               AbortSignal.any([exec.signal, this.disposed.signal]),
               cli,
               questionAgent,
-              ...(initiator ? ([initiator] as const) : []),
+              initiator,
+              direct,
             )
             exec.signal.throwIfAborted()
             return this.launch(

@@ -34,6 +34,7 @@ import { CopyText } from './copy-text.tsx'
 import { BrandIcon, DshIcon, Glyph } from './icons.tsx'
 import { WorkerModelMenu } from './worker-model-menu.tsx'
 import { SettingsDialog } from './settings-dialog.tsx'
+import { QuotaPanel, useQuotaData } from './quota-panel.tsx'
 import { RenameDialog, RenameWorker } from './rename-worker.tsx'
 import { WorkerCard, type WorkerManagementAction } from './worker-card.tsx'
 import { RUNNING_MESSAGE_LABELS } from '../shared/running-message.ts'
@@ -136,15 +137,27 @@ function SessionPanel({
   const { snapshot, error: streamError, connecting, reconnect } = useWorkers(api, sessionId, selected)
   const showDsh = snapshot.showDshSubagents ?? true
   const dsh = useDshSubagents(api, sessionId, showDsh && visible && !connecting)
-  const dshChild = showDsh && selectedDsh ? dsh.rows.find((row) => row.id === selectedDsh.id) ?? selectedDsh : undefined
+  const dshChild =
+    showDsh && selectedDsh ? (dsh.rows.find((row) => row.id === selectedDsh.id) ?? selectedDsh) : undefined
   const visibleDsh = filterDshSubagents(dsh.rows, query, filter)
-  useEffect(() => { if (!showDsh) selectDsh(undefined) }, [showDsh])
+  useEffect(() => {
+    if (!showDsh) selectDsh(undefined)
+  }, [showDsh])
   const seenActiveSession = useRef<string>(undefined)
   useEffect(() => {
-    if (!activeHarnessSessionId) { seenActiveSession.current = undefined; return }
+    if (!activeHarnessSessionId) {
+      seenActiveSession.current = undefined
+      return
+    }
     if (!renderHarnessConversation || seenActiveSession.current === activeHarnessSessionId) return
-    const active = snapshot.workers.find((worker) => worker.harnessConversation?.sessionId === activeHarnessSessionId)
-    if (active) { seenActiveSession.current = activeHarnessSessionId; selectDsh(undefined); select(active.id) }
+    const active = snapshot.workers.find(
+      (worker) => worker.harnessConversation?.sessionId === activeHarnessSessionId,
+    )
+    if (active) {
+      seenActiveSession.current = activeHarnessSessionId
+      selectDsh(undefined)
+      select(active.id)
+    }
   }, [activeHarnessSessionId, snapshot.workers, renderHarnessConversation])
   const [errors, setErrors] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState(false)
@@ -171,7 +184,11 @@ function SessionPanel({
   // A task's 「默认设置」 opens its CLI; the header button opens 「CLI Worker 设置」.
   const [settingsCli, setSettingsCli] = useState<CliId>()
   const [settings, setSettings] = useState(false)
-  const [renaming, setRenaming] = useState<{ worker: Worker; mode: 'name' | 'title' } | { child: DshSubagent }>()
+  const [quotaOpen, setQuotaOpen] = useState(false)
+  const quota = useQuotaData(api, sessionId)
+  const [renaming, setRenaming] = useState<
+    { worker: Worker; mode: 'name' | 'title' } | { child: DshSubagent }
+  >()
   const [restartFor, setRestartFor] = useState('')
   const nativeSettingsRequested = useRef(false)
   useEffect(() => {
@@ -481,89 +498,95 @@ function SessionPanel({
                 return current ? `${workerName(current)}｜${current.title}` : t('正在加载…')
               })()}
             </h2>
-            {!dshChild && <details className="cwn-actions">
-              <summary aria-label={t('任务选项')} title={t('任务选项')}>
-                <Glyph name="more" />
-              </summary>
-              <div className={`cwn-action-menu${renderHarnessConversation ? ' cwn-native-action-menu' : ''}`}>
-                {worker && (
-                  <>
-                    <strong>{CLI_LABELS[cliOf(worker.preference)]}</strong>
-                    <p>{worker.mode === 'plan' ? t('CLI 规划模式') : t('可编辑任务')}</p>
-                    {worker.role && <p title={worker.role.summary}>{t('角色：{name}', { name: worker.role.name })}</p>}
-                    {worker.harnessConversation && (
-                      <HarnessCapabilityNotes binding={worker.harnessConversation} />
-                    )}
-                    {renderHarnessConversation && (
-                      <>
-                        {workerModelMenu}
-                        <HarnessLegacyHistory
-                          key={`history:${worker.id}`}
-                          api={api}
-                          parentSessionId={sessionId}
-                          worker={worker}
-                          items={snapshot.timeline}
-                          truncated={snapshot.truncated}
-                          queuedFollowups={snapshot.queuedFollowups}
-                        />
-                      </>
-                    )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => manageWorker(worker, 'name')}
-                      disabled={unavailable || busy}
-                    >
-                      {t('修改智能体名称')}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => manageWorker(worker, 'title')}
-                      disabled={unavailable || busy}
-                    >
-                      {t('修改聊天标题')}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => manageWorker(worker, 'delete')}
-                      disabled={unavailable || busy || !!running}
-                    >
-                      {t('删除')}
-                    </Button>
-                    {worker.observedModel && worker.observedModel !== worker.preference.model && (
-                      <p>
-                        {t('CLI 实际模型：')}
-                        {displayModelName({ ...worker.preference, model: worker.observedModel })}
-                      </p>
-                    )}
-                    {worker.lastResult && (
-                      <CopyText
-                        key={`${worker.id}:${worker.runId}`}
-                        text={worker.lastResult}
-                        label={t('复制最新结果')}
-                      />
-                    )}
-                  </>
-                )}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setSettingsCli(worker && !retired ? cliOf(worker.preference) : settingsCli)
-                    setSettings(true)
-                  }}
-                  disabled={retired}
+            {!dshChild && (
+              <details className="cwn-actions">
+                <summary aria-label={t('任务选项')} title={t('任务选项')}>
+                  <Glyph name="more" />
+                </summary>
+                <div
+                  className={`cwn-action-menu${renderHarnessConversation ? ' cwn-native-action-menu' : ''}`}
                 >
-                  {t('默认设置')}
-                </Button>
-              </div>
-            </details>}
+                  {worker && (
+                    <>
+                      <strong>{CLI_LABELS[cliOf(worker.preference)]}</strong>
+                      <p>{worker.mode === 'plan' ? t('CLI 规划模式') : t('可编辑任务')}</p>
+                      {worker.role && (
+                        <p title={worker.role.summary}>{t('角色：{name}', { name: worker.role.name })}</p>
+                      )}
+                      {worker.harnessConversation && (
+                        <HarnessCapabilityNotes binding={worker.harnessConversation} />
+                      )}
+                      {renderHarnessConversation && (
+                        <>
+                          {workerModelMenu}
+                          <HarnessLegacyHistory
+                            key={`history:${worker.id}`}
+                            api={api}
+                            parentSessionId={sessionId}
+                            worker={worker}
+                            items={snapshot.timeline}
+                            truncated={snapshot.truncated}
+                            queuedFollowups={snapshot.queuedFollowups}
+                          />
+                        </>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => manageWorker(worker, 'name')}
+                        disabled={unavailable || busy}
+                      >
+                        {t('修改智能体名称')}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => manageWorker(worker, 'title')}
+                        disabled={unavailable || busy}
+                      >
+                        {t('修改聊天标题')}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => manageWorker(worker, 'delete')}
+                        disabled={unavailable || busy || !!running}
+                      >
+                        {t('删除')}
+                      </Button>
+                      {worker.observedModel && worker.observedModel !== worker.preference.model && (
+                        <p>
+                          {t('CLI 实际模型：')}
+                          {displayModelName({ ...worker.preference, model: worker.observedModel })}
+                        </p>
+                      )}
+                      {worker.lastResult && (
+                        <CopyText
+                          key={`${worker.id}:${worker.runId}`}
+                          text={worker.lastResult}
+                          label={t('复制最新结果')}
+                        />
+                      )}
+                    </>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setSettingsCli(worker && !retired ? cliOf(worker.preference) : settingsCli)
+                      setSettings(true)
+                    }}
+                    disabled={retired}
+                  >
+                    {t('默认设置')}
+                  </Button>
+                </div>
+              </details>
+            )}
           </>
         ) : (
           <>
@@ -574,6 +597,19 @@ function SessionPanel({
                 <small>NOW</small>
               </h2>
             </div>
+            <Tooltip label={t(quotaOpen ? '收起套餐额度' : '查看套餐额度')} side="bottom" portal>
+              <Button
+                type="button"
+                variant="ghost"
+                size="md"
+                className="cwn-quota-button"
+                aria-label={t(quotaOpen ? '收起套餐额度' : '查看套餐额度')}
+                aria-expanded={quotaOpen}
+                onClick={() => setQuotaOpen((open) => !open)}
+              >
+                <Glyph name="quota" />
+              </Button>
+            </Tooltip>
             <Tooltip label={t('默认设置')} side="bottom" portal>
               <Button
                 type="button"
@@ -583,6 +619,7 @@ function SessionPanel({
                 aria-label={t('默认设置')}
                 onClick={() => {
                   setSettingsCli(undefined)
+                  setQuotaOpen(false)
                   setSettings(true)
                 }}
               >
@@ -592,6 +629,7 @@ function SessionPanel({
           </>
         )}
       </header>
+      {!selected && !dshChild && quotaOpen && <QuotaPanel {...quota} />}
       {selected && worker && !retired && !running && (resumeBlocked || startingNew) && (
         <div className="cwn-resume-banner" role="status" aria-label={t('对话状态')}>
           <span>
@@ -747,34 +785,83 @@ function SessionPanel({
               </div>
             ) : (
               <nav aria-label={t('子 Agent')}>
-                {visibleDsh.length > 0 && <section className="cwn-cli-group" aria-label={t('{cli} 子 Agent', { cli: DSH_GROUP_TITLE })}>
-                  <button className="cwn-cli-heading" type="button" aria-expanded={!collapsed.dsh}
-                    aria-controls={`${cliGroupId}-dsh`} onClick={() => setCollapsed((old) => ({ ...old, dsh: !old.dsh }))}>
-                    <DshIcon /><strong>{DSH_GROUP_TITLE}</strong><span>{t('{count} 个 Agent', { count: visibleDsh.length })}</span><Glyph name="chevron" />
-                  </button>
-                  <div id={`${cliGroupId}-dsh`} className="cwn-cli-rows" data-expanded={!collapsed.dsh}
-                    aria-hidden={!!collapsed.dsh} {...(collapsed.dsh ? { inert: true } : {})}>
-                    <div className="cwn-cli-rows-inner">{visibleDsh.map((child) => <DshSubagentCard key={child.id}
-                      child={child} collapsed={!!collapsed.dsh} busy={busy}
-                      onOpen={() => { lastWorker.current = child.id; setSettings(false); select(''); selectDsh(child) }}
-                      onRename={api.cliworker.renameDshSubagent ? () => setRenaming({ child }) : undefined}
-                      onHide={() => void perform(async () => {
-                        const controller = new AbortController()
-                        managementAbort.current = controller
-                        try {
-                          if (!api.cliworker.hideDshSubagent) throw new Error(t('DSH 子 Agent 列表暂时不可用'))
-                          value(await api.cliworker.hideDshSubagent(sessionId, child.id, controller.signal))
-                          dsh.refresh()
-                        } finally { if (managementAbort.current === controller) managementAbort.current = undefined }
-                      })} />)}</div>
-                  </div>
-                </section>}
+                {visibleDsh.length > 0 && (
+                  <section
+                    className="cwn-cli-group"
+                    aria-label={t('{cli} 子 Agent', { cli: DSH_GROUP_TITLE })}
+                  >
+                    <button
+                      className="cwn-cli-heading"
+                      type="button"
+                      aria-expanded={!collapsed.dsh}
+                      aria-controls={`${cliGroupId}-dsh`}
+                      onClick={() => setCollapsed((old) => ({ ...old, dsh: !old.dsh }))}
+                    >
+                      <DshIcon />
+                      <strong>{DSH_GROUP_TITLE}</strong>
+                      <span>{t('{count} 个 Agent', { count: visibleDsh.length })}</span>
+                      <Glyph name="chevron" />
+                    </button>
+                    <div
+                      id={`${cliGroupId}-dsh`}
+                      className="cwn-cli-rows"
+                      data-expanded={!collapsed.dsh}
+                      aria-hidden={!!collapsed.dsh}
+                      {...(collapsed.dsh ? { inert: true } : {})}
+                    >
+                      <div className="cwn-cli-rows-inner">
+                        {visibleDsh.map((child) => (
+                          <DshSubagentCard
+                            key={child.id}
+                            child={child}
+                            collapsed={!!collapsed.dsh}
+                            busy={busy}
+                            onOpen={() => {
+                              lastWorker.current = child.id
+                              setSettings(false)
+                              select('')
+                              selectDsh(child)
+                            }}
+                            onRename={
+                              api.cliworker.renameDshSubagent ? () => setRenaming({ child }) : undefined
+                            }
+                            onHide={() =>
+                              void perform(async () => {
+                                const controller = new AbortController()
+                                managementAbort.current = controller
+                                try {
+                                  if (!api.cliworker.hideDshSubagent)
+                                    throw new Error(t('DSH 子 Agent 列表暂时不可用'))
+                                  value(
+                                    await api.cliworker.hideDshSubagent(
+                                      sessionId,
+                                      child.id,
+                                      controller.signal,
+                                    ),
+                                  )
+                                  dsh.refresh()
+                                } finally {
+                                  if (managementAbort.current === controller)
+                                    managementAbort.current = undefined
+                                }
+                              })
+                            }
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+                )}
 
                 {([...CLI_IDS, 'harness'] as const).map((cli) => {
                   const rows = visibleWorkers.filter((w) => cliOf(w.preference) === cli)
                   if (!rows.length) return null
                   return (
-                    <section className="cwn-cli-group" key={cli} aria-label={t('{cli} 子 Agent', { cli: CLI_LABELS[cli] })}>
+                    <section
+                      className="cwn-cli-group"
+                      key={cli}
+                      aria-label={t('{cli} 子 Agent', { cli: CLI_LABELS[cli] })}
+                    >
                       <button
                         className="cwn-cli-heading"
                         type="button"
@@ -832,8 +919,13 @@ function SessionPanel({
           </div>
         </div>
       )}
-      {dshChild && (renderDshConversation?.(dshChild) ?? <p className="cwn-notice">{t('无法打开原生会话')}</p>)}
-      {dsh.error && <p role="status" className="cwn-notice">{dsh.error}</p>}
+      {dshChild &&
+        (renderDshConversation?.(dshChild) ?? <p className="cwn-notice">{t('无法打开原生会话')}</p>)}
+      {dsh.error && (
+        <p role="status" className="cwn-notice">
+          {dsh.error}
+        </p>
+      )}
       {streamError && (
         <div role="alert" className="cwn-error">
           <div>{t('实时连接已断开，已收到的记录保留在这里。重新连接不会重新执行任务。')}</div>
@@ -864,7 +956,11 @@ function SessionPanel({
       {selected && history && !renderHarnessConversation && (
         <div className="cwn-history-nav" aria-label={t('历史翻页')}>
           <span>
-            {t('历史记录 {start}–{end} · 读取时共 {total} 条', { start: history.start + 1, end: history.end, total: history.total })}
+            {t('历史记录 {start}–{end} · 读取时共 {total} 条', {
+              start: history.start + 1,
+              end: history.end,
+              total: history.total,
+            })}
           </span>
           <div>
             <Button
@@ -892,10 +988,7 @@ function SessionPanel({
           <small>{t('历史页保持静止，返回实时可查看最新进展。')}</small>
         </div>
       )}
-      {selected &&
-        worker &&
-        renderHarnessConversation &&
-        renderHarnessConversation(worker)}
+      {selected && worker && renderHarnessConversation && renderHarnessConversation(worker)}
       {selected && !renderHarnessConversation && (
         <div className="cwn-conversation">
           <div
@@ -938,7 +1031,9 @@ function SessionPanel({
                   .map((message) => [
                     `local-${message.id}:user`,
                     <span key={message.id} role="status">
-                      {message.uncertain ? message.error : t('未发送：{error}', { error: message.error ?? '' })}
+                      {message.uncertain
+                        ? message.error
+                        : t('未发送：{error}', { error: message.error ?? '' })}
                       {(message.uncertain || message.runEnded) && (
                         <Button
                           type="button"
@@ -963,7 +1058,9 @@ function SessionPanel({
                             message.runEnded ||
                             (message.mode === 'steer' && !submissions.canSteer(message.worker.id))
                           }
-                          title={message.runEnded ? t('原轮已结束，请核查记录或恢复内容后自行处理') : undefined}
+                          title={
+                            message.runEnded ? t('原轮已结束，请核查记录或恢复内容后自行处理') : undefined
+                          }
                           onClick={() => {
                             submissions.submit(
                               message.worker,
@@ -1093,7 +1190,11 @@ function SessionPanel({
                           type="button"
                           size="sm"
                           variant="ghost"
-                          aria-label={local.uncertain ? t('恢复内容 {prompt}', { prompt: local.prompt }) : t('重试发送 {prompt}', { prompt: local.prompt })}
+                          aria-label={
+                            local.uncertain
+                              ? t('恢复内容 {prompt}', { prompt: local.prompt })
+                              : t('重试发送 {prompt}', { prompt: local.prompt })
+                          }
                           disabled={!local.uncertain && (!canResume || busy)}
                           onClick={() => {
                             if (local.uncertain) submissions.recover(local)

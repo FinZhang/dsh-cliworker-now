@@ -96,9 +96,16 @@ export function BrandIcon({
         />
       ) : cli && themed[cli] ? (
         <>
-          {(['light', 'dark'] as const).map(theme => (
-            <img key={theme} className={`cwn-icon-${theme}`} src={themed[cli]![theme]} alt=""
-              style={asset ? { transform: `translate(${asset.x}%, ${asset.y}%) scale(${asset.scale})` } : undefined} />
+          {(['light', 'dark'] as const).map((theme) => (
+            <img
+              key={theme}
+              className={`cwn-icon-${theme}`}
+              src={themed[cli]![theme]}
+              alt=""
+              style={
+                asset ? { transform: `translate(${asset.x}%, ${asset.y}%) scale(${asset.scale})` } : undefined
+              }
+            />
           ))}
         </>
       ) : cli && !icons[cli] ? (
@@ -138,6 +145,8 @@ const paths = {
   send: 'M12 20V4m-7 7 7-7 7 7',
   tool: 'm5 7 5 5-5 5m8 0h6',
   settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1Z',
+  quota: 'M5 20V10m7 10V4m7 16v-7',
+  refresh: 'M20 12a8 8 0 1 1-2.34-5.66M20 4v6h-6',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   logout: 'M9 4H5v16h4M12 12h9m-4-4 4 4-4 4',
 } as const

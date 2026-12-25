@@ -9,8 +9,14 @@ import { DEFAULT_CONFIG, type ProcessBackend } from '../src/host/process.ts'
 import type { Worker } from '../src/shared/types.ts'
 
 // Synthetic private state only; no CLI is resolved or started successfully.
-vi.mock('../src/host/agy-context.ts', () => ({ AgyContextReader: class { read() {} } }))
-vi.mock('../src/host/cli-account-binding.ts', () => ({ readCliAccountBinding: async () => 'synthetic-account' }))
+vi.mock('../src/host/agy-context.ts', () => ({
+  AgyContextReader: class {
+    read() {}
+  },
+}))
+vi.mock('../src/host/cli-account-binding.ts', () => ({
+  readCliAccountBinding: async () => 'synthetic-account',
+}))
 vi.mock('../src/host/authorized-catalog.ts', () => ({
   ACCOUNT_CHANGED: 'account changed',
   authorizeSelection: async (preference: unknown) => ({ binding: 'synthetic-account', preference }),
@@ -31,7 +37,8 @@ it('persists the shared concurrency limit privately and restores the deployment 
   let storage = new WorkerStorage(state)
   expect(storage.generalSettings()).toEqual({})
   expect(storage.setGeneralSettings({ maxConcurrent: 5 })).toEqual({ maxConcurrent: 5 })
-  if (process.platform !== 'win32') expect(statSync(join(state, 'general-settings.json')).mode & 0o777).toBe(0o600)
+  if (process.platform !== 'win32')
+    expect(statSync(join(state, 'general-settings.json')).mode & 0o777).toBe(0o600)
   storage.close()
   storage = new WorkerStorage(state)
   cleanup.push(() => storage.close())
@@ -45,7 +52,8 @@ it('persists the interface language next to the limit and restores follow on nul
   let storage = new WorkerStorage(state)
   storage.setGeneralSettings({ maxConcurrent: 2 })
   expect(storage.setGeneralSettings({ language: 'en' })).toEqual({ maxConcurrent: 2, language: 'en' })
-  if (process.platform !== 'win32') expect(statSync(join(state, 'general-settings.json')).mode & 0o777).toBe(0o600)
+  if (process.platform !== 'win32')
+    expect(statSync(join(state, 'general-settings.json')).mode & 0o777).toBe(0o600)
   storage.close()
   storage = new WorkerStorage(state)
   cleanup.push(() => storage.close())
@@ -60,7 +68,11 @@ it('keeps asking before dispatch for older settings and persists turning it off 
   storage.setGeneralSettings({ maxConcurrent: 2 })
   storage.close()
   storage = new WorkerStorage(state)
-  let runtime = new WorkerRuntime(storage, { resolveExecutable: vi.fn(), spawn: vi.fn() } as unknown as ProcessBackend, DEFAULT_CONFIG)
+  let runtime = new WorkerRuntime(
+    storage,
+    { resolveExecutable: vi.fn(), spawn: vi.fn() } as unknown as ProcessBackend,
+    DEFAULT_CONFIG,
+  )
   expect(runtime.generalSettings().askBeforeDispatch).toBe(true)
   expect(runtime.setGeneralSettings({ askBeforeDispatch: false }).askBeforeDispatch).toBe(false)
   if (process.platform !== 'win32') {
@@ -69,7 +81,11 @@ it('keeps asking before dispatch for older settings and persists turning it off 
   }
   await runtime.close()
   storage = new WorkerStorage(state)
-  runtime = new WorkerRuntime(storage, { resolveExecutable: vi.fn(), spawn: vi.fn() } as unknown as ProcessBackend, DEFAULT_CONFIG)
+  runtime = new WorkerRuntime(
+    storage,
+    { resolveExecutable: vi.fn(), spawn: vi.fn() } as unknown as ProcessBackend,
+    DEFAULT_CONFIG,
+  )
   cleanup.push(() => runtime.close())
   expect(storage.generalSettings()).toEqual({ maxConcurrent: 2, askBeforeDispatch: false })
   expect(runtime.setGeneralSettings({ askBeforeDispatch: null }).askBeforeDispatch).toBe(true)
@@ -85,12 +101,15 @@ it('persists the task time limits privately and falls back to the plugin config 
     defaultTaskTimeLimitMs: 2_700_000,
     idleTimeLimitMs: 0,
   })
-  expect(runtime.setGeneralSettings({ taskTimeLimitMs: 86_400_000, idleTimeLimitMs: 600_000 })).toMatchObject({
-    taskTimeLimitMs: 86_400_000,
-    defaultTaskTimeLimitMs: 2_700_000,
-    idleTimeLimitMs: 600_000,
-  })
-  if (process.platform !== 'win32') expect(statSync(join(state, 'general-settings.json')).mode & 0o777).toBe(0o600)
+  expect(runtime.setGeneralSettings({ taskTimeLimitMs: 86_400_000, idleTimeLimitMs: 600_000 })).toMatchObject(
+    {
+      taskTimeLimitMs: 86_400_000,
+      defaultTaskTimeLimitMs: 2_700_000,
+      idleTimeLimitMs: 600_000,
+    },
+  )
+  if (process.platform !== 'win32')
+    expect(statSync(join(state, 'general-settings.json')).mode & 0o777).toBe(0o600)
   await runtime.close()
   storage = new WorkerStorage(state)
   runtime = new WorkerRuntime(storage, backend, { ...DEFAULT_CONFIG, timeoutMs: 2_700_000 })
@@ -117,16 +136,13 @@ it.each([
   { idleTimeLimitMs: 30_000 },
   { idleTimeLimitMs: -1 },
   { idleTimeLimitMs: '600000' },
-])(
-  'rejects an invalid patch without changing the stored value (%j)',
-  (patch) => {
-    const storage = new WorkerStorage(join(directory(), 'state'))
-    cleanup.push(() => storage.close())
-    storage.setGeneralSettings({ maxConcurrent: 3 })
-    expect(() => storage.setGeneralSettings(patch)).toThrow()
-    expect(storage.generalSettings()).toEqual({ maxConcurrent: 3 })
-  },
-)
+])('rejects an invalid patch without changing the stored value (%j)', (patch) => {
+  const storage = new WorkerStorage(join(directory(), 'state'))
+  cleanup.push(() => storage.close())
+  storage.setGeneralSettings({ maxConcurrent: 3 })
+  expect(() => storage.setGeneralSettings(patch)).toThrow()
+  expect(storage.generalSettings()).toEqual({ maxConcurrent: 3 })
+})
 
 it('uses the saved limit over the config and admits queued work as soon as it is raised', async () => {
   const project = directory()
@@ -143,22 +159,38 @@ it('uses the saved limit over the config and admits queued work as soon as it is
   const runtime = new WorkerRuntime(storage, backend, { ...DEFAULT_CONFIG, maxConcurrent: 0 })
   cleanup.push(() => runtime.close())
   const worker: Worker = {
-    id: randomUUID(), runId: randomUUID(), parentSessionId: 'synthetic-parent', project,
+    id: randomUUID(),
+    runId: randomUUID(),
+    parentSessionId: 'synthetic-parent',
+    project,
     title: 'Synthetic queued task',
     preference: { cli: 'antigravity', model: 'synthetic-model', effort: 'default' },
-    conversationId: 'synthetic-cli-session', mode: 'plan', status: 'completed',
-    createdAt: '2026-10-25T00:00:00.000Z', updatedAt: '2026-10-25T00:00:00.000Z',
+    conversationId: 'synthetic-cli-session',
+    mode: 'plan',
+    status: 'completed',
+    createdAt: '2026-10-25T00:00:00.000Z',
+    updatedAt: '2026-10-25T00:00:00.000Z',
   }
   storage.save(worker)
   storage.bindAccount(worker.id, 'synthetic-account')
-  runtime.submit(worker.parentSessionId, project, worker.title, 'synthetic continuation', worker.preference,
-    worker.mode, worker.id, undefined, 'synthetic-account')
+  runtime.submit(
+    worker.parentSessionId,
+    project,
+    worker.title,
+    'synthetic continuation',
+    worker.preference,
+    worker.mode,
+    worker.id,
+    undefined,
+    'synthetic-account',
+  )
   await vi.waitFor(() => expect(storage.workers.get(worker.id)?.status).toBe('queued'))
   expect(runtime.generalSettings()).toEqual({
     maxConcurrent: 0,
     defaultMaxConcurrent: 0,
     language: 'follow',
     isolatedParallelWrites: false,
+    unsafeParallelWrites: false,
     askBeforeDispatch: true,
     showDshSubagents: true,
     backgroundCliCheck: true,
@@ -173,6 +205,7 @@ it('uses the saved limit over the config and admits queued work as soon as it is
     defaultMaxConcurrent: 0,
     language: 'follow',
     isolatedParallelWrites: false,
+    unsafeParallelWrites: false,
     askBeforeDispatch: true,
     showDshSubagents: true,
     backgroundCliCheck: true,
@@ -185,7 +218,11 @@ it('uses the saved limit over the config and admits queued work as soon as it is
 
 it('streams a saved interface language to every snapshot and omits follow', () => {
   const storage = new WorkerStorage(join(directory(), 'state'))
-  const runtime = new WorkerRuntime(storage, { resolveExecutable: vi.fn(), spawn: vi.fn() } as unknown as ProcessBackend, DEFAULT_CONFIG)
+  const runtime = new WorkerRuntime(
+    storage,
+    { resolveExecutable: vi.fn(), spawn: vi.fn() } as unknown as ProcessBackend,
+    DEFAULT_CONFIG,
+  )
   cleanup.push(() => runtime.close())
   expect(runtime.snapshot('synthetic-parent').language).toBeUndefined()
   expect(runtime.setGeneralSettings({ language: 'en' })).toMatchObject({ language: 'en' })
@@ -201,7 +238,8 @@ it('defaults DSH visibility on, persists toggles, and publishes the value in Wor
   let runtime = new WorkerRuntime(new WorkerStorage(state), backend, DEFAULT_CONFIG)
   expect(runtime.generalSettings().showDshSubagents).toBe(true)
   expect(runtime.snapshot('simulation-parent').showDshSubagents).toBe(true)
-  const changed = vi.fn(), off = runtime.subscribe(changed)
+  const changed = vi.fn(),
+    off = runtime.subscribe(changed)
   expect(runtime.setGeneralSettings({ showDshSubagents: false }).showDshSubagents).toBe(false)
   expect(changed).toHaveBeenCalled()
   expect(runtime.snapshot('simulation-parent').showDshSubagents).toBe(false)

@@ -1,9 +1,21 @@
 import { readOnlyDispatchError } from './read-only-dispatch.ts'
-import { agentNameKey, assertDshAgentName, firstFreeAgentName, isDshAgentName } from '../shared/agent-names.ts'
+import {
+  agentNameKey,
+  assertDshAgentName,
+  firstFreeAgentName,
+  isDshAgentName,
+} from '../shared/agent-names.ts'
 import type { DshSubagents } from './dsh-subagents.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { HarnessConversationApi, HarnessConversationRecord } from './harness-conversation-types.ts'
-import { forkWorkerConversation, readWorkerForkState, writeWorkerForkState, type NativeForkCut, type ForkHistory, type WorkerForkState } from './worker-fork.ts'
+import {
+  forkWorkerConversation,
+  readWorkerForkState,
+  writeWorkerForkState,
+  type NativeForkCut,
+  type ForkHistory,
+  type WorkerForkState,
+} from './worker-fork.ts'
 import { readClaudeOwnRoute, prepareClaudeWorkerLaunch } from './claude-own-route.ts'
 import { extendedLaunch, isExtendedCli } from './extended-adapters.ts'
 import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync, rmSync } from 'node:fs'
@@ -70,7 +82,11 @@ import {
   captureLastRunUsageSnapshot,
   withConversationTelemetry,
 } from './conversation-telemetry.ts'
-import { captureContextTelemetry, withContextTelemetry, withoutContextTelemetry } from './context-telemetry.ts'
+import {
+  captureContextTelemetry,
+  withContextTelemetry,
+  withoutContextTelemetry,
+} from './context-telemetry.ts'
 import { NativeSupplementalContextReader } from './native-supplemental-context.ts'
 import { HermesSessionTelemetryReader } from './hermes-session-telemetry.ts'
 import { effectiveHermesHome } from './hermes-account-context.ts'
@@ -172,7 +188,11 @@ interface Task {
   delivered?: boolean
   /** The turn continues in a new native session after the original could not be resumed. */
   // A Claude branch that never started has no conversation of its own, only its pending fork.
-  carryover?: { previousConversationId?: string; previousSessionUsage?: TokenUsage; forkState?: WorkerForkState }
+  carryover?: {
+    previousConversationId?: string
+    previousSessionUsage?: TokenUsage
+    forkState?: WorkerForkState
+  }
   /** Fixed when the turn first starts; a carried-over attempt keeps the same deadline. */
   timeLimit?: TaskTimeLimit
   /** Pauses this run's idle window until the returned release runs. */
@@ -189,7 +209,8 @@ class AccountChangedDuringRunError extends Error {
 /** Older records read like current ones: no account-change note survives in a timeline. */
 function legacyAccountNotes(events: WorkerEvent[]): WorkerEvent[] {
   return events.flatMap((event) => {
-    if (event.kind !== 'diagnostic' || !event.text || !Object.hasOwn(LEGACY_ACCOUNT_NOTICES, event.text)) return [event]
+    if (event.kind !== 'diagnostic' || !event.text || !Object.hasOwn(LEGACY_ACCOUNT_NOTICES, event.text))
+      return [event]
     const text = LEGACY_ACCOUNT_NOTICES[event.text]
     return text ? [{ ...event, text }] : []
   })
@@ -273,7 +294,8 @@ async function trackApproval(
       decided = { decision: 'deny', source: withdrawn() ? 'stopped' : 'unavailable' }
     }
   const current = worker.runId === runId
-  const decision: NativeApprovalDecision = withdrawn() || !current ? { decision: 'deny', source: 'stopped' } : decided
+  const decision: NativeApprovalDecision =
+    withdrawn() || !current ? { decision: 'deny', source: 'stopped' } : decided
   if (worker.approvalWaiting) worker.approvalWaiting -= 1
   if (!worker.approvalWaiting) delete worker.approvalWaiting
   if (current) {
@@ -336,8 +358,13 @@ export class WorkerRuntime {
     for (const worker of this.storage.workers.values()) {
       if (worker.parentSessionId === parent || !former.has(worker.parentSessionId)) continue
       if (this.stagedForks.has(worker.id) || this.busyReason(worker)) continue
-      const previous = { parentSessionId: worker.parentSessionId, formerParentSessionIds: worker.formerParentSessionIds }
-      worker.formerParentSessionIds = [...new Set([...(worker.formerParentSessionIds ?? []), worker.parentSessionId])]
+      const previous = {
+        parentSessionId: worker.parentSessionId,
+        formerParentSessionIds: worker.formerParentSessionIds,
+      }
+      worker.formerParentSessionIds = [
+        ...new Set([...(worker.formerParentSessionIds ?? []), worker.parentSessionId]),
+      ]
         .filter((id) => id !== parent)
         .slice(-64)
       worker.parentSessionId = parent
@@ -376,7 +403,9 @@ export class WorkerRuntime {
       task.controller.signal.aborted || !!task.approvals?.signal.aborted || !!task.nativeStopRequested
     const handler = this.approvalHandler
     void trackApproval(this, task, request, (signal, mode) =>
-      handler ? handler(worker, request, signal, mode) : Promise.resolve({ decision: 'deny', source: 'unavailable' }),
+      handler
+        ? handler(worker, request, signal, mode)
+        : Promise.resolve({ decision: 'deny', source: 'unavailable' }),
     ).then(async (decision) => {
       await answer(decision).catch(() => {
         // The runner denies on its own once its bridge or run ends.
@@ -412,7 +441,9 @@ export class WorkerRuntime {
   private agyContextReader = new AgyContextReader()
   private hermesSessionReader = new HermesSessionTelemetryReader()
   private telemetryReader = new TelemetryReader()
-  private supplementalContextReader = new NativeSupplementalContextReader(() => { if (!this.disposed) this.changed() })
+  private supplementalContextReader = new NativeSupplementalContextReader(() => {
+    if (!this.disposed) this.changed()
+  })
   private nativeTimelineReprojector = new NativeTimelineReprojector()
   private readonly registeringNames = new Set<string>()
   private readonly stagedForks = new Map<string, Worker>()
@@ -512,9 +543,13 @@ export class WorkerRuntime {
           : '无法确认 CLI 进程已清理，已暂停后续派遣，请先核查进程退出状态'
     for (const cli of CLI_IDS) {
       const state = storage.cleanupBlockState(cli)
-      if (state !== 'none') this.catalogBlocked.set(cli, state === 'invalid'
-        ? `${CLI_LABELS[cli]} 元数据清理记录无法核验，已暂停此 CLI`
-        : `${CLI_LABELS[cli]} 元数据进程清理尚未确认，已暂停此 CLI`)
+      if (state !== 'none')
+        this.catalogBlocked.set(
+          cli,
+          state === 'invalid'
+            ? `${CLI_LABELS[cli]} 元数据清理记录无法核验，已暂停此 CLI`
+            : `${CLI_LABELS[cli]} 元数据进程清理尚未确认，已暂停此 CLI`,
+        )
     }
     for (const worker of storage.workers.values()) this.recoverIsolation(worker)
   }
@@ -529,7 +564,11 @@ export class WorkerRuntime {
       rmSync(join(root, worker.id), { recursive: true, force: true })
       next = worker.conversationId ? { state: 'released', path: isolation.path } : undefined
     } else if (isolation.state === 'merging')
-      next = { ...isolation, state: 'ready', message: '上次合并在 Host 关闭时中断，可重新合并；已写回的文件会被跳过' }
+      next = {
+        ...isolation,
+        state: 'ready',
+        message: '上次合并在 Host 关闭时中断，可重新合并；已写回的文件会被跳过',
+      }
     if (next && next.state !== 'released' && !isolatedCopyExists(root, worker.id, worker.project))
       next = { ...next, message: '隔离副本目录已缺失，只能丢弃' }
     if (next === isolation) return
@@ -700,7 +739,11 @@ export class WorkerRuntime {
     const receipt = this.followups.receipt(id, prompt, requestId)
     if (receipt) {
       // A steer queued after an account change answers its retries with the same queue item.
-      if (requestedMode === 'steer' && receipt.delivery !== 'steer' && !(receipt.delivery === 'queue' && receipt.item))
+      if (
+        requestedMode === 'steer' &&
+        receipt.delivery !== 'steer' &&
+        !(receipt.delivery === 'queue' && receipt.item)
+      )
         throw new Error('这条消息已经以其他方式提交，请刷新会话')
       if (receipt.delivery === 'steer') {
         if (receipt.acknowledged) return
@@ -747,7 +790,11 @@ export class WorkerRuntime {
     }
     return this.steerOrQueue(
       this.steerRunningMessage(worker, prompt, requestId, signal),
-      parent, id, prompt, expectedRunId, requestId,
+      parent,
+      id,
+      prompt,
+      expectedRunId,
+      requestId,
     )
   }
   /** Every caller of one steer request gets the same queue item once the run's account changed. */
@@ -834,8 +881,7 @@ export class WorkerRuntime {
         if (!submitted) {
           task.admissionFailure ??= { error }
           this.blockCatalogOnCleanup(cliOf(worker.preference), error)
-        }
-        else this.markCleanupBlocked(error)
+        } else this.markCleanupBlocked(error)
         // The live task still owns its own range. Its later cleanup must not
         // reclassify this account-query failure as an unknown task-range fault.
         task.controller.abort(!submitted ? new Error(error.message, { cause: error }) : error)
@@ -1195,8 +1241,9 @@ export class WorkerRuntime {
   blockCatalogOnCleanup(cli: CliId, error: ProcessCleanupUnconfirmedError): void {
     let message = `${CLI_LABELS[cli]} 元数据进程清理尚未确认，已暂停此 CLI：${cleanupCauseText(error) ?? error.message}`
     this.catalogBlocked.set(cli, message)
-    try { this.storage.blockCleanup(cli) }
-    catch {
+    try {
+      this.storage.blockCleanup(cli)
+    } catch {
       message += '；清理隔离记录保存失败'
       this.catalogBlocked.set(cli, message)
     }
@@ -1250,10 +1297,17 @@ export class WorkerRuntime {
   /** Includes reservations, queued starts and cleanup, not just running process handles. */
   busyCliWorkers(cli: CliId): number {
     const workers = new Map([...this.storage.workers, ...this.stagedForks])
-    return [...workers.values()].filter(worker => cliOf(worker.preference) === cli && (!!this.busyReason(worker) || this.stagedForks.has(worker.id))).length
+    return [...workers.values()].filter(
+      (worker) =>
+        cliOf(worker.preference) === cli && (!!this.busyReason(worker) || this.stagedForks.has(worker.id)),
+    ).length
   }
   hasActiveCliWork(): boolean {
-    return [...this.storage.workers.values()].some(worker => !!this.busyReason(worker)) || this.preparations.size > 0 || this.stagedForks.size > 0
+    return (
+      [...this.storage.workers.values()].some((worker) => !!this.busyReason(worker)) ||
+      this.preparations.size > 0 ||
+      this.stagedForks.size > 0
+    )
   }
   generalSettings(): GeneralSettings {
     return {
@@ -1261,6 +1315,7 @@ export class WorkerRuntime {
       defaultMaxConcurrent: this.config.maxConcurrent,
       language: this.storage.generalSettings().language ?? 'follow',
       isolatedParallelWrites: this.storage.generalSettings().isolatedParallelWrites ?? false,
+      unsafeParallelWrites: this.storage.generalSettings().unsafeParallelWrites ?? false,
       askBeforeDispatch: this.storage.generalSettings().askBeforeDispatch ?? true,
       showDshSubagents: this.storage.generalSettings().showDshSubagents ?? true,
       backgroundCliCheck: this.storage.generalSettings().backgroundCliCheck ?? true,
@@ -1314,25 +1369,35 @@ export class WorkerRuntime {
       (worker) =>
         worker.parentSessionId === parent && !worker.archivedAt && this.matchesName(worker, normalized!),
     )
-    if (!matches.length) throw new WorkerReferenceMissing('当前对话中没有此名称的智能体，请检查名称或使用 worker_id')
+    if (!matches.length)
+      throw new WorkerReferenceMissing('当前对话中没有此名称的智能体，请检查名称或使用 worker_id')
     if (matches.length > 1) throw new Error('智能体名称不唯一，请使用 worker_id')
     return matches[0]!
   }
   private matchesName(worker: Worker, name: string): boolean {
     const child = worker.harnessConversation?.sessionId
     const bound = child && this.names?.boundNames(worker.parentSessionId, child)
-    return [workerName(worker), ...(worker.nameAliases ?? []), ...(bound ? [bound.registeredName, ...bound.formerNames] : [])]
-      .some(value => value && agentNameKey(value) === agentNameKey(name))
+    return [
+      workerName(worker),
+      ...(worker.nameAliases ?? []),
+      ...(bound ? [bound.registeredName, ...bound.formerNames] : []),
+    ].some((value) => value && agentNameKey(value) === agentNameKey(name))
   }
 
   workerNames(parent: string, excludingId?: string) {
     this.adoptSegments(parent)
-    return workerNameKeys([...this.storage.workers.values(), ...this.stagedForks.values()], parent, excludingId)
+    return workerNameKeys(
+      [...this.storage.workers.values(), ...this.stagedForks.values()],
+      parent,
+      excludingId,
+    )
   }
 
   private occupiedNames(parent: string, worker?: Worker) {
-    return this.names?.occupiedNames(parent, worker?.harnessConversation?.sessionId, worker?.id)
-      ?? this.workerNames(parent, worker?.id)
+    return (
+      this.names?.occupiedNames(parent, worker?.harnessConversation?.sessionId, worker?.id) ??
+      this.workerNames(parent, worker?.id)
+    )
   }
 
   private checkAgentName(parent: string, name: string, worker?: Worker): string {
@@ -1343,7 +1408,9 @@ export class WorkerRuntime {
   }
 
   private aliasesAfterRename(worker: Worker, name: string) {
-    const aliases = [...new Set([...(worker.nameAliases ?? []), workerName(worker)])].filter(alias => alias !== name)
+    const aliases = [...new Set([...(worker.nameAliases ?? []), workerName(worker)])].filter(
+      (alias) => alias !== name,
+    )
     if (aliases.length > 32 && !worker.harnessConversation) throw new Error('改名次数已达上限')
     return aliases
   }
@@ -1364,13 +1431,23 @@ export class WorkerRuntime {
     const child = worker.harnessConversation?.sessionId
     if (aliases.length > 32 && child && this.names) {
       const bound = this.names.boundNames(worker.parentSessionId, child)
-      this.names.overrides.set(worker.parentSessionId, child, { name, expected: bound.effective ?? name,
-        registeredName: bound.registeredName, kind: 'worker', alsoFormer: aliases })
+      this.names.overrides.set(worker.parentSessionId, child, {
+        name,
+        expected: bound.effective ?? name,
+        registeredName: bound.registeredName,
+        kind: 'worker',
+        alsoFormer: aliases,
+      })
     }
     this.saveName(worker, name, 'custom', aliases)
   }
 
-  acceptRegistration(worker: Worker, childId: string, registered: string, previous?: HarnessConversationRecord) {
+  acceptRegistration(
+    worker: Worker,
+    childId: string,
+    registered: string,
+    previous?: HarnessConversationRecord,
+  ) {
     const current = this.get(worker.parentSessionId, worker.id)
     if (!previous) return this.adoptRegisteredName(current, registered)
     if (!this.names) throw new Error('子会话名称覆盖表不可用')
@@ -1382,9 +1459,16 @@ export class WorkerRuntime {
     // an alias of the verified registration, just as in catalog reconciliation.
     const name = isDshAgentName(previousName) ? previousName : registered
     overrides.set(parent, childId, {
-      name, expected: registered, registeredName: registered, kind: 'worker',
-      alsoFormer: [previousName, ...(current.nameAliases ?? []), ...(old?.formerNames ?? []),
-        ...(old?.registeredName ? [old.registeredName] : [])],
+      name,
+      expected: registered,
+      registeredName: registered,
+      kind: 'worker',
+      alsoFormer: [
+        previousName,
+        ...(current.nameAliases ?? []),
+        ...(old?.formerNames ?? []),
+        ...(old?.registeredName ? [old.registeredName] : []),
+      ],
     })
     try {
       this.adoptRegisteredName(current, name)
@@ -1414,13 +1498,27 @@ export class WorkerRuntime {
   async retryAutomaticName(worker: Worker, childId: string, tried: Set<string>, signal: AbortSignal) {
     const catalog = await this.names?.readDirectoryNames(worker.parentSessionId, signal)
     signal.throwIfAborted()
-    if (catalog?.some(child => child.id === childId) || worker.harnessConversation || worker.agentNameOrigin !== 'auto')
+    if (
+      catalog?.some((child) => child.id === childId) ||
+      worker.harnessConversation ||
+      worker.agentNameOrigin !== 'auto'
+    )
       throw new Error('子会话或名称已变更，请核对目录后重试')
-    const name = firstFreeAgentName(CLI_SHORT_NAMES[cliOf(worker.preference)], this.occupiedNames(worker.parentSessionId, worker), tried)
+    const name = firstFreeAgentName(
+      CLI_SHORT_NAMES[cliOf(worker.preference)],
+      this.occupiedNames(worker.parentSessionId, worker),
+      tried,
+    )
     this.saveName(worker, name, 'auto', worker.nameAliases ?? [])
   }
 
-  async renameWorker(parent: string, id: string, name: string, signal = new AbortController().signal, expected?: string): Promise<void> {
+  async renameWorker(
+    parent: string,
+    id: string,
+    name: string,
+    signal = new AbortController().signal,
+    expected?: string,
+  ): Promise<void> {
     this.assertHostOpen()
     signal.throwIfAborted()
     const worker = this.get(parent, id)
@@ -1433,7 +1531,13 @@ export class WorkerRuntime {
     const commit = () => this.saveName(worker, name, 'custom', aliases)
     const childId = worker.harnessConversation?.sessionId
     if (childId && this.names)
-      await this.names.renameBound(parent, childId, { name, expected: current, kind: 'worker', workerId: id, aliases }, signal, commit)
+      await this.names.renameBound(
+        parent,
+        childId,
+        { name, expected: current, kind: 'worker', workerId: id, aliases },
+        signal,
+        commit,
+      )
     else commit()
   }
 
@@ -1465,7 +1569,12 @@ export class WorkerRuntime {
       updatedAt: new Date().toISOString(),
     })
   }
-  setWorkerGoalStatus(parent: string, id: string, status: WorkerGoal['status'], expectedRevision: number): WorkerGoal {
+  setWorkerGoalStatus(
+    parent: string,
+    id: string,
+    status: WorkerGoal['status'],
+    expectedRevision: number,
+  ): WorkerGoal {
     const worker = this.goalWorker(parent, id, expectedRevision)
     if (!worker.goal) throw new Error('当前会话尚未设置目标')
     if (status !== 'active' && status !== 'paused') throw new Error('目标状态无效')
@@ -1540,13 +1649,15 @@ export class WorkerRuntime {
   private forkRunSource(worker: Worker, runId: string): { workerId: string; conversationId: string } {
     // Inherited runs map to an ancestor's raw log, yet a carryover still left them behind.
     this.assertAfterCarryover(worker, runId)
-    let current = worker.id, conversationId = worker.conversationId!
+    let current = worker.id,
+      conversationId = worker.conversationId!
     const visited = new Set<string>()
     while (!existsSync(join(this.storage.directory, `${current}.${runId}.raw.jsonl`))) {
       if (visited.has(current)) throw new Error('分支历史来源循环')
       visited.add(current)
       const state = readWorkerForkState(this.storage.directory, current)
-      if (!state?.historySourceWorkerId || !state.historySourceConversationId) throw new Error('原生完成轮日志缺失，无法映射分支截点')
+      if (!state?.historySourceWorkerId || !state.historySourceConversationId)
+        throw new Error('原生完成轮日志缺失，无法映射分支截点')
       current = state.historySourceWorkerId
       conversationId = state.historySourceConversationId
     }
@@ -1574,17 +1685,54 @@ export class WorkerRuntime {
       const prompt = '分支元数据操作（不发送模型任务）'
       const relayEnv = cli === 'codex' ? await codexRouteEnvironment(worker.project, ownSignal) : {}
       const launch = isExtendedCli(cli)
-        ? await extendedLaunch(cli, executable, worker.project, worker.preference, worker.mode, prompt, nativeState,
-            this.config, conversationId,
-            (argv, env) => captureCatalogMetadata(this.backend, this.config, argv, worker.project, ownSignal, env),
-            { backend: this.backend, signal: ownSignal, graceMs: this.config.graceMs }, true)
-        : await prepareNativeWorker({ argv: workerArguments(executable, worker.project, worker.preference, worker.mode,
-            prompt, this.config.timeoutMs, conversationId, true),
-            env: { ...firstPartyEnvironment(cli), ...relayEnv, ...(['qoder', 'qodercn'].includes(cli) ? qoderEnvironment(cli as 'qoder' | 'qodercn') : {}),
-              ...(cli === 'codebuddy' ? codebuddyEnvironment() : {}), ...(cli === 'traecn' ? traecnEnvironment() : {}) } },
-            { cli, project: worker.project, preference: worker.preference, mode: worker.mode,
-              prompt, conversationId, stateDirectory: nativeState }, this.config)
-      let output = '', problem: unknown
+        ? await extendedLaunch(
+            cli,
+            executable,
+            worker.project,
+            worker.preference,
+            worker.mode,
+            prompt,
+            nativeState,
+            this.config,
+            conversationId,
+            (argv, env) =>
+              captureCatalogMetadata(this.backend, this.config, argv, worker.project, ownSignal, env),
+            { backend: this.backend, signal: ownSignal, graceMs: this.config.graceMs },
+            true,
+          )
+        : await prepareNativeWorker(
+            {
+              argv: workerArguments(
+                executable,
+                worker.project,
+                worker.preference,
+                worker.mode,
+                prompt,
+                this.config.timeoutMs,
+                conversationId,
+                true,
+              ),
+              env: {
+                ...firstPartyEnvironment(cli),
+                ...relayEnv,
+                ...(['qoder', 'qodercn'].includes(cli) ? qoderEnvironment(cli as 'qoder' | 'qodercn') : {}),
+                ...(cli === 'codebuddy' ? codebuddyEnvironment() : {}),
+                ...(cli === 'traecn' ? traecnEnvironment() : {}),
+              },
+            },
+            {
+              cli,
+              project: worker.project,
+              preference: worker.preference,
+              mode: worker.mode,
+              prompt,
+              conversationId,
+              stateDirectory: nativeState,
+            },
+            this.config,
+          )
+      let output = '',
+        problem: unknown
       let handle: SubprocessHandle | undefined
       let createdId: string | undefined
       let cleanupUnconfirmed = false
@@ -1593,11 +1741,18 @@ export class WorkerRuntime {
       try {
         const path = launch.argv.at(-1)!
         const request = JSON.parse(readFileSync(path, 'utf8'))
-        writeFileSync(path, JSON.stringify({ ...request, forkOperation: action, forkAt: cut }), { mode: 0o600 })
+        writeFileSync(path, JSON.stringify({ ...request, forkOperation: action, forkAt: cut }), {
+          mode: 0o600,
+        })
         if ('activate' in launch && typeof launch.activate === 'function') await launch.activate()
-        handle = this.backend.spawn({ argv: launch.argv, cwd: worker.project, env: launch.env,
-          stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' }, graceMs: this.config.graceMs,
-          signal: AbortSignal.any([ownSignal, AbortSignal.timeout(30000)]) })
+        handle = this.backend.spawn({
+          argv: launch.argv,
+          cwd: worker.project,
+          env: launch.env,
+          stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
+          graceMs: this.config.graceMs,
+          signal: AbortSignal.any([ownSignal, AbortSignal.timeout(30000)]),
+        })
         void handle.done.catch(() => undefined)
         const decoder = new StringDecoder('utf8')
         let bytes = 0
@@ -1612,30 +1767,50 @@ export class WorkerRuntime {
         }
         readers = [consume(handle.stdout, true), consume(handle.stderr, false)]
         await Promise.all(readers)
-        if (!await waitForNaturalAgentExit(handle, ownSignal)) handle.terminate()
+        if (!(await waitForNaturalAgentExit(handle, ownSignal))) handle.terminate()
         const result = await handle.done
         completed = true
         if (result.exitCode !== 0) throw new Error('原生分支元数据操作失败')
         ownSignal.throwIfAborted()
-      } catch (error) { problem = error }
-      finally {
+      } catch (error) {
+        problem = error
+      } finally {
         if (handle) {
-          try { if (!await cleanupManagedAgent(handle, completed, ownSignal)) throw new ProcessCleanupUnconfirmedError() }
-          catch (error) {
+          try {
+            if (!(await cleanupManagedAgent(handle, completed, ownSignal)))
+              throw new ProcessCleanupUnconfirmedError()
+          } catch (error) {
             cleanupUnconfirmed = true
             this.blockCatalogOnCleanup(cli, new ProcessCleanupUnconfirmedError())
-            problem = new AggregateError([problem, error].filter(Boolean), '分支元数据进程清理未确认；保留私有准备资源')
+            problem = new AggregateError(
+              [problem, error].filter(Boolean),
+              '分支元数据进程清理未确认；保留私有准备资源',
+            )
           }
         }
         await Promise.allSettled(readers)
-        try { if (!cleanupUnconfirmed) await launch.cleanup() } catch (error) { problem = new AggregateError([problem, error].filter(Boolean), '分支元数据准备资源清理失败') }
+        try {
+          if (!cleanupUnconfirmed) await launch.cleanup()
+        } catch (error) {
+          problem = new AggregateError([problem, error].filter(Boolean), '分支元数据准备资源清理失败')
+        }
       }
       const frames: any[] = []
       for (const line of output.split('\n').filter(Boolean)) {
-        try { frames.push(JSON.parse(line)) } catch (error) { problem ??= error }
+        try {
+          frames.push(JSON.parse(line))
+        } catch (error) {
+          problem ??= error
+        }
       }
-      const created = frames.filter((frame) => frame.type === 'native' && frame.record?.type === 'cliworker.fork_created')
-      if (created.length === 1 && typeof created[0].record.id === 'string' && created[0].record.id !== sourceId)
+      const created = frames.filter(
+        (frame) => frame.type === 'native' && frame.record?.type === 'cliworker.fork_created',
+      )
+      if (
+        created.length === 1 &&
+        typeof created[0].record.id === 'string' &&
+        created[0].record.id !== sourceId
+      )
         createdId = created[0].record.id
       const terminal = frames.filter((frame) => frame.type === 'result').at(-1)
       if (terminal?.status !== 'SUCCESS') problem ??= new Error(terminal?.error ?? '缺少原生分支完成回执')
@@ -1644,25 +1819,45 @@ export class WorkerRuntime {
         if (createdId && action === 'fork' && cleanupUnconfirmed)
           throw new AggregateError([problem], `分支进程清理未确认；原生资源 ${createdId} 保留待人工核查`)
         if (createdId && action === 'fork') {
-          try { await operation(createdId, 'delete', AbortSignal.timeout(30000)) }
-          catch (cleanup) { throw new AggregateError([problem, cleanup], `分支失败；原生资源 ${createdId} 清理说明：${String(cleanup)}`) }
+          try {
+            await operation(createdId, 'delete', AbortSignal.timeout(30000))
+          } catch (cleanup) {
+            throw new AggregateError(
+              [problem, cleanup],
+              `分支失败；原生资源 ${createdId} 清理说明：${String(cleanup)}`,
+            )
+          }
         }
         throw problem
       }
-      const notes = frames.filter((frame) => frame.type === 'native' && frame.record?.type === 'cliworker.fork_cleanup')
+      const notes = frames.filter(
+        (frame) => frame.type === 'native' && frame.record?.type === 'cliworker.fork_cleanup',
+      )
       if (notes.length) throw new Error(notes.map((frame) => frame.record.note).join('；'))
       return createdId
     }
     // Any signed-in own account may branch; the branch's first turn rebinds to it.
     await readCliAccountBinding(cli, this.backend, this.config, worker.project, signal)
     const conversationId = (await operation(sourceId, 'fork', signal))!
-    return { conversationId, rollback: async () => {
-      try { await operation(conversationId, 'delete', AbortSignal.timeout(30000)) }
-      catch (error) { throw new Error(`原生分支 ${conversationId} 清理说明：${String(error)}`, { cause: error }) }
-    } }
+    return {
+      conversationId,
+      rollback: async () => {
+        try {
+          await operation(conversationId, 'delete', AbortSignal.timeout(30000))
+        } catch (error) {
+          throw new Error(`原生分支 ${conversationId} 清理说明：${String(error)}`, { cause: error })
+        }
+      },
+    }
   }
 
-  async forkWorker(parent: Agent, id: string, atMessageId: string, bridge: HarnessConversationApi, signal: AbortSignal) {
+  async forkWorker(
+    parent: Agent,
+    id: string,
+    atMessageId: string,
+    bridge: HarnessConversationApi,
+    signal: AbortSignal,
+  ) {
     const source = this.get(parent.id, id)
     if (source.isolation) throw new Error('隔离副本中的对话暂不支持分支，请先合并或丢弃后新建对话')
     // Paused queued followups still belong to this conversation and prohibit a fork.
@@ -1671,35 +1866,63 @@ export class WorkerRuntime {
     return this.prepareFollowup(parent.id, id, signal, async (ownSignal) => {
       const created: string[] = []
       try {
-        return await forkWorkerConversation({
-          worker: source, occupiedNames: () => this.occupiedNames(parent.id), workers: () => [...this.storage.workers.values(), ...this.stagedForks.values()],
-          assertIdle: () => { ownSignal.throwIfAborted() },
-          history: (at) => bridge.forkHistory(source, at, ownSignal),
-          raw: (runId) => readFileSync(join(this.storage.directory, `${this.forkRunSource(source, runId).workerId}.${runId}.raw.jsonl`), 'utf8'),
-          rawSourceId: (runId) => this.forkRunSource(source, runId).conversationId,
-          native: (cut) => this.forkNative(source, cut, ownSignal),
-          stage: (worker) => { this.stagedForks.set(worker.id, worker); created.push(worker.id) },
-          child: (worker, history) => bridge.createFork(parent, worker, history, ownSignal),
-          publish: (worker, history, state) => this.publishFork(source, worker, history, state),
-          remove: (worker) => {
-            this.storage.workers.delete(worker.id)
-            this.stagedForks.delete(worker.id)
-            for (const suffix of ['.worker.json', '.events.jsonl', '.account-binding.json', '.fork.json'])
-              rmSync(join(this.storage.directory, worker.id + suffix), { force: true })
+        return await forkWorkerConversation(
+          {
+            worker: source,
+            occupiedNames: () => this.occupiedNames(parent.id),
+            workers: () => [...this.storage.workers.values(), ...this.stagedForks.values()],
+            assertIdle: () => {
+              ownSignal.throwIfAborted()
+            },
+            history: (at) => bridge.forkHistory(source, at, ownSignal),
+            raw: (runId) =>
+              readFileSync(
+                join(
+                  this.storage.directory,
+                  `${this.forkRunSource(source, runId).workerId}.${runId}.raw.jsonl`,
+                ),
+                'utf8',
+              ),
+            rawSourceId: (runId) => this.forkRunSource(source, runId).conversationId,
+            native: (cut) => this.forkNative(source, cut, ownSignal),
+            stage: (worker) => {
+              this.stagedForks.set(worker.id, worker)
+              created.push(worker.id)
+            },
+            child: (worker, history) => bridge.createFork(parent, worker, history, ownSignal),
+            publish: (worker, history, state) => this.publishFork(source, worker, history, state),
+            remove: (worker) => {
+              this.storage.workers.delete(worker.id)
+              this.stagedForks.delete(worker.id)
+              for (const suffix of ['.worker.json', '.events.jsonl', '.account-binding.json', '.fork.json'])
+                rmSync(join(this.storage.directory, worker.id + suffix), { force: true })
+            },
+            changed: () => this.changed(),
+            nativeStateWorkerId: readWorkerForkState(this.storage.directory, id)?.nativeStateWorkerId,
           },
-          changed: () => this.changed(),
-          nativeStateWorkerId: readWorkerForkState(this.storage.directory, id)?.nativeStateWorkerId,
-        }, atMessageId, ownSignal)
-      } finally { for (const workerId of created) this.stagedForks.delete(workerId) }
+          atMessageId,
+          ownSignal,
+        )
+      } finally {
+        for (const workerId of created) this.stagedForks.delete(workerId)
+      }
     })
   }
 
   private publishFork(source: Worker, worker: Worker, history: ForkHistory, state?: WorkerForkState) {
     const events = this.storage.history(source.id)
-    const cutoff = events.findLastIndex((event) => event.runId === history.runId && event.kind !== 'submission')
+    const cutoff = events.findLastIndex(
+      (event) => event.runId === history.runId && event.kind !== 'submission',
+    )
     if (cutoff < 0) throw new Error('分支运行历史缺失')
-    writeFileSync(join(this.storage.directory, `${worker.id}.events.jsonl`), events.slice(0, cutoff + 1)
-      .map((event) => JSON.stringify(event)).join('\n') + '\n', { mode: 0o600, flag: 'wx' })
+    writeFileSync(
+      join(this.storage.directory, `${worker.id}.events.jsonl`),
+      events
+        .slice(0, cutoff + 1)
+        .map((event) => JSON.stringify(event))
+        .join('\n') + '\n',
+      { mode: 0o600, flag: 'wx' },
+    )
     const binding = this.storage.accountBinding(source.id)
     if (binding) this.storage.bindAccount(worker.id, binding)
     writeWorkerForkState(this.storage.directory, worker.id, state)
@@ -1719,7 +1942,10 @@ export class WorkerRuntime {
     const worker = selectedWorker?.archivedAt ? undefined : selectedWorker
     const timeline = worker ? this.timeline(worker) : []
     const telemetry = worker
-      ? withContextTelemetry(worker, withConversationTelemetry(worker, this.runTelemetry(worker, worker.runId)))
+      ? withContextTelemetry(
+          worker,
+          withConversationTelemetry(worker, this.runTelemetry(worker, worker.runId)),
+        )
       : undefined
     const context =
       worker && cliOf(worker.preference) === 'antigravity'
@@ -1763,12 +1989,16 @@ export class WorkerRuntime {
       truncated: timeline.length > this.config.maxTimelineItems,
       // Absent means `follow`; every open view adopts a saved language live.
       showDshSubagents: this.storage.generalSettings().showDshSubagents ?? true,
-      ...(this.storage.generalSettings().language ? { language: this.storage.generalSettings().language } : {}),
+      ...(this.storage.generalSettings().language
+        ? { language: this.storage.generalSettings().language }
+        : {}),
     }
   }
   private timeline(worker: Worker): TimelineItem[] {
-    const events = this.nativeTimelineReprojector.project(worker, legacyAccountNotes(this.storage.history(worker.id)), (runId) =>
-      join(this.storage.directory, `${worker.id}.${runId}.raw.jsonl`),
+    const events = this.nativeTimelineReprojector.project(
+      worker,
+      legacyAccountNotes(this.storage.history(worker.id)),
+      (runId) => join(this.storage.directory, `${worker.id}.${runId}.raw.jsonl`),
     )
     const rows = foldEvents(
       events.map((event) => ({
@@ -1786,28 +2016,45 @@ export class WorkerRuntime {
     // Native session files are keyed by the directory the CLI actually ran in.
     const worker = bound.isolation ? { ...bound, project: bound.isolation.path } : bound
     const rawPath = join(this.storage.directory, `${worker.id}.${runId}.raw.jsonl`)
-    const observed = { ...this.telemetryReader.read(
-      rawPath,
-      cliOf(worker.preference),
-      runId === worker.runId
-        ? {
-            conversationId: worker.conversationId,
-            model: worker.observedModel ?? worker.preference.model,
-            project: worker.project,
-          }
-        : undefined,
-    ), ...this.supplementalContextReader.read({ worker, runId, rawPath, storageDirectory: this.storage.directory,
-      ...(runId === worker.runId ? { currentIdentity: { conversationId: worker.conversationId,
-        model: worker.observedModel ?? worker.preference.model } } : {}),
-    }) }
-    if (runId === worker.runId && worker.contextInvalidatedRunId === runId) return withoutContextTelemetry(observed)
+    const observed = {
+      ...this.telemetryReader.read(
+        rawPath,
+        cliOf(worker.preference),
+        runId === worker.runId
+          ? {
+              conversationId: worker.conversationId,
+              model: worker.observedModel ?? worker.preference.model,
+              project: worker.project,
+            }
+          : undefined,
+      ),
+      ...this.supplementalContextReader.read({
+        worker,
+        runId,
+        rawPath,
+        storageDirectory: this.storage.directory,
+        ...(runId === worker.runId
+          ? {
+              currentIdentity: {
+                conversationId: worker.conversationId,
+                model: worker.observedModel ?? worker.preference.model,
+              },
+            }
+          : {}),
+      }),
+    }
+    if (runId === worker.runId && worker.contextInvalidatedRunId === runId)
+      return withoutContextTelemetry(observed)
     if (runId === worker.runId && cliOf(worker.preference) === 'hermes') {
       try {
         const native = worker.transport === 'hermes-http-v1'
         const session = this.hermesSessionReader.read(
-          native ? join(this.storage.directory, 'native', worker.id, 'hermes-http-home')
+          native
+            ? join(this.storage.directory, 'native', worker.id, 'hermes-http-home')
             : effectiveHermesHome({ ...this.config, stateDirectory: this.storage.directory }),
-          worker.conversationId, native ? 'api_server' : 'oneshot', worker.project,
+          worker.conversationId,
+          native ? 'api_server' : 'oneshot',
+          worker.project,
         )
         // Session totals replace only the cumulative meter. Exact run receipts
         // remain separate and are never relabelled as provider responses.
@@ -1823,11 +2070,18 @@ export class WorkerRuntime {
     const worker = this.get(parent, id)
     if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(runId)) return
     if (worker.runId === runId && this.busyReason(worker)) return
-    const terminal = this.storage.history(id).findLast((event) => event.runId === runId && event.kind === 'status' &&
-      ['completed', 'failed', 'interrupted'].includes(event.state ?? ''))
+    const terminal = this.storage
+      .history(id)
+      .findLast(
+        (event) =>
+          event.runId === runId &&
+          event.kind === 'status' &&
+          ['completed', 'failed', 'interrupted'].includes(event.state ?? ''),
+      )
     if (!terminal) return
     const receipt = this.telemetryReader.read(
-      join(this.storage.directory, `${worker.id}.${runId}.raw.jsonl`), cliOf(worker.preference),
+      join(this.storage.directory, `${worker.id}.${runId}.raw.jsonl`),
+      cliOf(worker.preference),
       { conversationId: worker.conversationId },
     ).runUsage
     return receipt?.scope === 'run' ? receipt : undefined
@@ -1835,10 +2089,23 @@ export class WorkerRuntime {
   /** Independent exact-run credits, using the same bounded native identity checks. */
   runCredits(parent: string, id: string, runId: string) {
     const worker = this.get(parent, id)
-    if (!creditBilledCli(cliOf(worker.preference)) || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(runId) ||
-      (worker.runId === runId && this.busyReason(worker))) return
-    if (!this.storage.history(id).some(event => event.runId === runId && event.kind === 'status' &&
-      ['completed', 'failed', 'interrupted'].includes(event.state ?? ''))) return
+    if (
+      !creditBilledCli(cliOf(worker.preference)) ||
+      !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(runId) ||
+      (worker.runId === runId && this.busyReason(worker))
+    )
+      return
+    if (
+      !this.storage
+        .history(id)
+        .some(
+          (event) =>
+            event.runId === runId &&
+            event.kind === 'status' &&
+            ['completed', 'failed', 'interrupted'].includes(event.state ?? ''),
+        )
+    )
+      return
     return this.runTelemetry(worker, runId).providerCredits
   }
   history(parent: string, workerId: string, anchor: string, direction: string): HistoryPage {
@@ -1881,12 +2148,21 @@ export class WorkerRuntime {
     return updated
   }
   /** @param setting - The plan switch (`plan`/`accept-edits`) or a level; the caller enforces the parent cap. */
-  configureWorkerPermission(parent: string, id: string, setting: TaskMode | WorkerLevel, preparationId?: string): Worker {
+  configureWorkerPermission(
+    parent: string,
+    id: string,
+    setting: TaskMode | WorkerLevel,
+    preparationId?: string,
+  ): Worker {
     if (this.disposed) throw new Error('CLI Worker is shutting down')
     const worker = this.get(parent, id)
     if (isRetiredCli(cliOf(worker.preference))) throw new Error(RETIRED_HARNESS_NOTICE)
     const plan = setting === 'plan' || setting === 'accept-edits'
-    if (plan ? setting === 'plan' && !workerPlanSupported(worker) : !cliLevelOptions(cliOf(worker.preference)).some((option) => option.value === setting))
+    if (
+      plan
+        ? setting === 'plan' && !workerPlanSupported(worker)
+        : !cliLevelOptions(cliOf(worker.preference)).some((option) => option.value === setting)
+    )
       throw new Error('当前 CLI 通路不支持此权限模式')
     if (preparationId) {
       const preparation = this.preparations.get(id)
@@ -1915,7 +2191,8 @@ export class WorkerRuntime {
       (worker) =>
         worker.parentSessionId === parent && worker.runInitiator === 'subagent' && active(worker.status),
     )
-    if (unfinished.length >= 6) throw new Error('子 Agent 发起的任务已达上限（同一主对话最多 6 个未结束任务）')
+    if (unfinished.length >= 6)
+      throw new Error('子 Agent 发起的任务已达上限（同一主对话最多 6 个未结束任务）')
   }
   submit(
     parent: string,
@@ -1969,7 +2246,12 @@ export class WorkerRuntime {
     if (previous && this.isolationOperations.has(previous.id))
       throw new Error('正在合并或丢弃隔离副本，请稍后再发送')
     const freshAfterStop = previous && !previous.conversationId && isUserInterrupted(previous)
-    if (previous && !previous.conversationId && !readWorkerForkState(this.storage.directory, previous.id)?.sourceConversationId && !freshAfterStop)
+    if (
+      previous &&
+      !previous.conversationId &&
+      !readWorkerForkState(this.storage.directory, previous.id)?.sourceConversationId &&
+      !freshAfterStop
+    )
       throw new Error('No CLI conversation_id was received; start a new worker')
     if (previous && previous.project !== canonical)
       throw new Error('Cannot resume a worker in another workspace')
@@ -2021,9 +2303,10 @@ export class WorkerRuntime {
       ...(identity?.initiator ? { initiator: structuredClone(identity.initiator) } : {}),
       project: canonical,
       title: title.slice(0, 160),
-      agentName: identity?.agentName !== undefined
-        ? this.checkAgentName(parent, identity.agentName)
-        : firstFreeAgentName(CLI_SHORT_NAMES[cliOf(preference)], this.occupiedNames(parent)),
+      agentName:
+        identity?.agentName !== undefined
+          ? this.checkAgentName(parent, identity.agentName)
+          : firstFreeAgentName(CLI_SHORT_NAMES[cliOf(preference)], this.occupiedNames(parent)),
       agentNameOrigin: identity?.agentName ? 'custom' : 'auto',
       role: identity?.role ? roleSnapshotSchema.parse(structuredClone(identity.role)) : undefined,
       preference: { ...preference },
@@ -2082,14 +2365,15 @@ export class WorkerRuntime {
       : readCliAccountBinding(cliOf(effective), this.backend, this.config, canonical, controller.signal)
     // Submit serializes allocation. Publish the accepted name even when this CLI turn
     // is queued, and join the very same creation before allowing the process to start.
-    const nameReady = !previous && bindNewName
-      ? accountAdmission.then(() => {
-          controller.signal.throwIfAborted()
-          return bindNewName(worker, controller.signal).then(() => {
-            task.prompt = withGoal(task.goal, promptForWorker(worker, task.userPrompt))
+    const nameReady =
+      !previous && bindNewName
+        ? accountAdmission.then(() => {
+            controller.signal.throwIfAborted()
+            return bindNewName(worker, controller.signal).then(() => {
+              task.prompt = withGoal(task.goal, promptForWorker(worker, task.userPrompt))
+            })
           })
-        })
-      : undefined
+        : undefined
     const admission = nameReady ? nameReady.then(() => accountAdmission) : accountAdmission
     // Freeze the goal when this turn is admitted, so edits during preparation
     // or execution affect only later turns. Every CLI shares this prompt.
@@ -2226,7 +2510,9 @@ export class WorkerRuntime {
       if (task.nativeStop && this.running.has(task)) {
         task.nativeStopRequested = true
         task.approvals?.abort(new UserStoppedError())
-        const delivered = Promise.resolve().then(() => task.nativeStop?.()).catch(() => undefined)
+        const delivered = Promise.resolve()
+          .then(() => task.nativeStop?.())
+          .catch(() => undefined)
         if (worker.transport === 'doubao-stream-v1') {
           // Mailbox delivery only requests SIGINT. Keep the bridge alive for native cancellation or confirmation that approval waited after exit.
           // Allow the child's signal/kill grace and the Host's subsequent range check.
@@ -2318,7 +2604,7 @@ export class WorkerRuntime {
         }
       }
       // A conversation bound to a copy never touches the main directory.
-      if (!task.worker.isolation) {
+      if (!task.worker.isolation && !this.storage.generalSettings().unsafeParallelWrites) {
         const conflicts = (other: Task) =>
           other.worker.project === task.worker.project &&
           !other.worker.isolation &&
@@ -2369,7 +2655,8 @@ export class WorkerRuntime {
   }
   /** Metadata processes need an existing directory; a released copy is recreated only for a turn. */
   catalogDirectory(worker: Worker): string {
-    return worker.isolation && isolatedCopyExists(isolationRoot(this.storage.directory), worker.id, worker.project)
+    return worker.isolation &&
+      isolatedCopyExists(isolationRoot(this.storage.directory), worker.id, worker.project)
       ? worker.isolation.path
       : worker.project
   }
@@ -2382,7 +2669,8 @@ export class WorkerRuntime {
     const root = isolationRoot(this.storage.directory)
     const bound = worker.isolation
     if (bound && bound.state !== 'released') {
-      if (!isolatedCopyExists(root, worker.id, worker.project)) throw new Error('隔离副本目录已缺失，请丢弃后新建对话')
+      if (!isolatedCopyExists(root, worker.id, worker.project))
+        throw new Error('隔离副本目录已缺失，请丢弃后新建对话')
       return bound.path
     }
     mkdirSync(root, { recursive: true, mode: 0o700 })
@@ -2418,7 +2706,13 @@ export class WorkerRuntime {
       // Verify the account against the directory the CLI will actually read.
       const original = task.admission
       task.admission = original.then(() =>
-        readCliAccountBinding(cliOf(worker.preference), this.backend, this.config, created.path, controller.signal),
+        readCliAccountBinding(
+          cliOf(worker.preference),
+          this.backend,
+          this.config,
+          created.path,
+          controller.signal,
+        ),
       )
       void task.admission.catch((error) => {
         if (!controller.signal.aborted) task.admissionFailure ??= { error }
@@ -2437,10 +2731,15 @@ export class WorkerRuntime {
         this.changed()
         throw error
       }
-      const reason = error instanceof IsolationUnavailableError ? error.message : `无法创建隔离副本：${String(error)}`
+      const reason =
+        error instanceof IsolationUnavailableError ? error.message : `无法创建隔离副本：${String(error)}`
       worker.isolationNotice = `${reason}；已改为排队，等待主目录空闲`
       this.storage.save(worker)
-      this.storage.append(worker, { kind: 'diagnostic', text: '未创建隔离副本', detail: worker.isolationNotice })
+      this.storage.append(worker, {
+        kind: 'diagnostic',
+        text: '未创建隔离副本',
+        detail: worker.isolationNotice,
+      })
       this.changed()
       return undefined
     }
@@ -2457,7 +2756,8 @@ export class WorkerRuntime {
       // account); keep the original, its uncombined usage and its rebound state.
       worker.conversationId = task.carryover.previousConversationId
       worker.previousSessionUsage = task.carryover.previousSessionUsage
-      if (task.carryover.forkState) writeWorkerForkState(this.storage.directory, worker.id, task.carryover.forkState)
+      if (task.carryover.forkState)
+        writeWorkerForkState(this.storage.directory, worker.id, task.carryover.forkState)
     }
     worker.status = status
     worker.error = error
@@ -2578,7 +2878,10 @@ export class WorkerRuntime {
             clearTimeout(idleTimer)
             // A user deciding an approval is not the CLI going quiet.
             if (idleHolds) return
-            idleTimer = setTimeout(() => controller.abort(new Error(timeLimitMessage('idle', limit))), limit.idleMs)
+            idleTimer = setTimeout(
+              () => controller.abort(new Error(timeLimitMessage('idle', limit))),
+              limit.idleMs,
+            )
           }
         : undefined
     const holdHostIdle = () => {
@@ -2620,14 +2923,15 @@ export class WorkerRuntime {
       })
     }
     // OMP's tool approvals and Pi's gate confirms reach the Host through their RPC bridge as well.
-    const createProtocol = nativeTransport || cliOf(worker.preference) === 'omp' || cliOf(worker.preference) === 'pi'
-      ? (
-          _cli: CliId,
-          emit: Parameters<typeof protocolFor>[1],
-          identify: Parameters<typeof protocolFor>[2],
-          limit: number,
-        ) => new BridgeProtocol(emit, identify, limit, relay)
-      : protocolFor
+    const createProtocol =
+      nativeTransport || cliOf(worker.preference) === 'omp' || cliOf(worker.preference) === 'pi'
+        ? (
+            _cli: CliId,
+            emit: Parameters<typeof protocolFor>[1],
+            identify: Parameters<typeof protocolFor>[2],
+            limit: number,
+          ) => new BridgeProtocol(emit, identify, limit, relay)
+        : protocolFor
     // Any reply, reasoning, tool event or delivered result means the resumed turn already started.
     let observed = false
     let spawned = false
@@ -2780,11 +3084,17 @@ export class WorkerRuntime {
       // One tier snapshot drives both the launch and the bridge catalog built from it.
       const snapshot = task.accessSnapshot
       const access = snapshot?.access ?? this.config.access
-      harnessLease = await this.harnessPreparation?.(worker, controller.signal, { submissionId: task.submissionId, isolated, access })
+      harnessLease = await this.harnessPreparation?.(worker, controller.signal, {
+        submissionId: task.submissionId,
+        isolated,
+        access,
+      })
       if (snapshot) this.storage.append(worker, { kind: 'status', text: `本轮权限：${snapshot.label}` })
       const launchMode = workerLaunchMode(worker, access)
       task.launchMode = launchMode
-      const executionConfig = { ...this.config, timeLimit: limit,
+      const executionConfig = {
+        ...this.config,
+        timeLimit: limit,
         ...(access ? { access } : {}),
         ...(task.attachments?.length ? { attachments: task.attachments } : {}),
         ...(harnessLease?.connection ? { harnessTools: harnessLease.connection } : {}),
@@ -2856,7 +3166,9 @@ export class WorkerRuntime {
                 ...(cliOf(worker.preference) === 'traecn' ? traecnEnvironment() : {}),
                 ...relayEnv,
                 ...agyBackgroundEnvironment(cliOf(worker.preference)),
-                ...(['qoder', 'qodercn'].includes(cliOf(worker.preference)) ? qoderEnvironment(cliOf(worker.preference) as 'qoder' | 'qodercn') : {}),
+                ...(['qoder', 'qodercn'].includes(cliOf(worker.preference))
+                  ? qoderEnvironment(cliOf(worker.preference) as 'qoder' | 'qodercn')
+                  : {}),
                 ...(cliOf(worker.preference) === 'codebuddy' ? codebuddyEnvironment() : {}),
               },
               argv: workerArguments(
@@ -2884,14 +3196,25 @@ export class WorkerRuntime {
                 cli: cliOf(worker.preference),
                 project: directory,
                 preference: worker.preference,
-                ...(doubao ? {
-                  defaultEffort: authorized.catalog.models.find(({ id }) => id === worker.preference.model)?.defaultEffort,
-                } : {}),
+                ...(doubao
+                  ? {
+                      defaultEffort: authorized.catalog.models.find(
+                        ({ id }) => id === worker.preference.model,
+                      )?.defaultEffort,
+                    }
+                  : {}),
                 mode: launchMode,
                 ...(access ? { access } : {}),
                 prompt: prompt,
                 conversationId: expectedConversation,
-                ...(pendingFork?.sourceConversationId ? { forkSource: { conversationId: pendingFork.sourceConversationId, messageId: pendingFork.sourceMessageId! } } : {}),
+                ...(pendingFork?.sourceConversationId
+                  ? {
+                      forkSource: {
+                        conversationId: pendingFork.sourceConversationId,
+                        messageId: pendingFork.sourceMessageId!,
+                      },
+                    }
+                  : {}),
                 stateDirectory: nativeState,
                 ...(task.attachments?.length ? { attachments: task.attachments } : {}),
                 ...(harnessLease?.connection ? { harnessTools: harnessLease.connection } : {}),
@@ -2963,14 +3286,18 @@ export class WorkerRuntime {
         void doubaoLaunch?.started(execution.argv.at(-1)!).catch(() => undefined)
       }
       if (doubaoLaunch) doubaoStartupTimer = setTimeout(doubaoStarted, 3_000)
-      handle = await spawnManagedAgent(this.backend, {
-        argv: execution.argv,
-        env: 'env' in execution ? execution.env : undefined,
-        cwd: directory,
-        stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
-        graceMs: this.config.graceMs,
-        signal: controller.signal,
-      }, doubao)
+      handle = await spawnManagedAgent(
+        this.backend,
+        {
+          argv: execution.argv,
+          env: 'env' in execution ? execution.env : undefined,
+          cwd: directory,
+          stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
+          graceMs: this.config.graceMs,
+          signal: controller.signal,
+        },
+        doubao,
+      )
       if (task.queuedFollowupId && !task.priority && !task.delivered) {
         this.storage.append(worker, {
           kind: 'user',
@@ -3016,7 +3343,7 @@ export class WorkerRuntime {
       }
       readers = [capture(handle.stdout, false), capture(handle.stderr, true)]
       await Promise.all(readers)
-      if (!await waitForNaturalAgentExit(handle, controller.signal)) {
+      if (!(await waitForNaturalAgentExit(handle, controller.signal))) {
         forcedCleanup = true
         handle.terminate()
       }
@@ -3024,7 +3351,10 @@ export class WorkerRuntime {
       completed = true
       controller.signal.throwIfAborted()
       protocol.end()
-      doubaoStopConfirmed = doubao && outcome.exitCode === 0 && protocol.result?.status === 'ERROR' &&
+      doubaoStopConfirmed =
+        doubao &&
+        outcome.exitCode === 0 &&
+        protocol.result?.status === 'ERROR' &&
         (protocol.result.error === '豆包 CLI 已确认取消' ||
           (task.nativeStopRequested === true && protocol.result.error === '豆包 CLI 已退出，等待审批时停止'))
       // A bridge that ended on its own timer stops the turn like the Host timer does.
@@ -3072,7 +3402,12 @@ export class WorkerRuntime {
       else if (!harnessDenied && protocol instanceof BridgeProtocol && protocol.result.notice) {
         worker.resultNotice = protocol.result.notice
         // notice: the native Worker window projects only notice diagnostics (e.g. a denied approval ended the turn).
-        this.storage.append(worker, { kind: 'diagnostic', notice: true, text: RESULT_NOTICE_TITLE, detail: protocol.result.notice })
+        this.storage.append(worker, {
+          kind: 'diagnostic',
+          notice: true,
+          text: RESULT_NOTICE_TITLE,
+          detail: protocol.result.notice,
+        })
       }
     } catch (error) {
       failure = error
@@ -3109,7 +3444,9 @@ export class WorkerRuntime {
       task.steeringController.abort(new Error('当前运行已结束，引导通路已关闭'))
       if (handle) {
         try {
-          quiescent = await cleanupManagedAgent(handle, completed, controller.signal, () => { forcedCleanup = true })
+          quiescent = await cleanupManagedAgent(handle, completed, controller.signal, () => {
+            forcedCleanup = true
+          })
           if (!quiescent) throw new Error('CLI cleanup did not reach quiescence')
         } catch (error) {
           failure = error
@@ -3160,8 +3497,12 @@ export class WorkerRuntime {
     let status: Worker['status'] = 'completed'
     let error: string | undefined
     let interruptionReason: Worker['interruptionReason']
-    const doubaoStop = doubao && spawned &&
-      (doubaoStopConfirmed || task.nativeStopRequested || controller.signal.reason instanceof UserStoppedError)
+    const doubaoStop =
+      doubao &&
+      spawned &&
+      (doubaoStopConfirmed ||
+        task.nativeStopRequested ||
+        controller.signal.reason instanceof UserStoppedError)
     if (this.blocked) {
       status = 'failed'
       error = doubaoStop ? `停止未经豆包确认：${this.blocked}` : this.blocked
@@ -3188,7 +3529,14 @@ export class WorkerRuntime {
       status = 'failed'
       error = String(failure)
     }
-    if (busyAccount && failureBeforeStop && !task.admissionFailure && !releaseFailed && !this.blocked && !this.disposed)
+    if (
+      busyAccount &&
+      failureBeforeStop &&
+      !task.admissionFailure &&
+      !releaseFailed &&
+      !this.blocked &&
+      !this.disposed
+    )
       return this.waitForAccount(task)
     if (
       accountRaced &&
@@ -3326,7 +3674,11 @@ export class WorkerRuntime {
     const project = worker.project
     if (this.mainWrites.has(project)) throw new Error('该项目正在写回另一个隔离副本，请稍后再试')
     const writer = [...this.running].find(
-      (task) => task.worker.project === project && !task.worker.isolation && !task.isolate && task.worker.mode === 'accept-edits',
+      (task) =>
+        task.worker.project === project &&
+        !task.worker.isolation &&
+        !task.isolate &&
+        task.worker.mode === 'accept-edits',
     )
     if (writer) throw new Error('主目录中有写任务正在运行，请等它结束后再合并')
     const previous = worker.isolation!
@@ -3338,7 +3690,12 @@ export class WorkerRuntime {
       try {
         const result = await mergeIsolatedWorkspace({ root, workerId: id, project, signal, resolutions })
         if (result.status === 'conflict') {
-          worker.isolation = { ...previous, state: 'conflict', conflicts: result.conflicts.slice(0, 200), message: undefined }
+          worker.isolation = {
+            ...previous,
+            state: 'conflict',
+            conflicts: result.conflicts.slice(0, 200),
+            message: undefined,
+          }
           this.storage.save(worker)
           this.storage.append(worker, {
             kind: 'diagnostic',
@@ -3354,7 +3711,11 @@ export class WorkerRuntime {
         )
         return result
       } catch (error) {
-        worker.isolation = { ...previous, state: previous.state, message: `合并失败：${error instanceof Error ? error.message : String(error)}` }
+        worker.isolation = {
+          ...previous,
+          state: previous.state,
+          message: `合并失败：${error instanceof Error ? error.message : String(error)}`,
+        }
         this.storage.save(worker)
         throw error
       }
@@ -3371,7 +3732,12 @@ export class WorkerRuntime {
     })()
     return this.isolationOperation(id, 'discarding', done)
   }
-  private async isolationOperation<T>(id: string, kind: 'merging' | 'discarding', done: Promise<T>, project?: string): Promise<T> {
+  private async isolationOperation<T>(
+    id: string,
+    kind: 'merging' | 'discarding',
+    done: Promise<T>,
+    project?: string,
+  ): Promise<T> {
     this.isolationOperations.set(id, { kind, done })
     if (project) this.mainWrites.add(project)
     this.changed()
