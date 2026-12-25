@@ -2,6 +2,7 @@ import { CompletedRuns } from './completed-runs.ts'
 import type { SettingsConnectionCache } from './settings-connection-cache.ts'
 import type { CustomProviders } from './custom-provider.ts'
 import type { CliManagementService } from './cli-management/service.ts'
+import type { CustomUpdateManager } from './custom-updates.ts'
 import type { AgentNameOverrides, PendingAgentNames } from './agent-name-overrides.ts'
 import type { DshSubagents } from './dsh-subagents.ts'
 import type { SettingsCatalogCache } from './settings-catalog-cache.ts'
@@ -32,6 +33,7 @@ export class ServiceContext {
   runtime!: WorkerRuntime
   accounts!: AccountManager
   cliManagement!: CliManagementService
+  pluginUpdates!: CustomUpdateManager
   accountParents = new Map<string, () => Promise<void>>()
   customProviders?: CustomProviders
   options!: RuntimeConfig

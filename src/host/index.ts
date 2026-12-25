@@ -16,6 +16,7 @@ import * as history from './service-history.ts'
 import * as workers from './service-workers.ts'
 import * as settings from './service-settings.ts'
 import * as cliUpdates from './service-cli-updates.ts'
+import * as customUpdates from './service-custom-updates.ts'
 import * as accounts from './service-accounts.ts'
 import * as connections from './service-connections.ts'
 import * as models from './service-models.ts'
@@ -372,6 +373,21 @@ export class CliWorkerService extends TypertRemoteService {
   @Remote('checkCliUpdates')
   async checkCliUpdates(parentSessionId: string, scope: 'missing' | 'all', signal: AbortSignal): Promise<string> {
     return cliUpdates.checkCliUpdates(this.host, parentSessionId, scope, signal)
+  }
+  /** @param parentSessionId - Owning session. @param signal - Query lifetime. @returns Custom plugin update page snapshot JSON. */
+  @Remote('customUpdateSnapshot')
+  async customUpdateSnapshot(parentSessionId: string, signal: AbortSignal): Promise<string> {
+    return customUpdates.customUpdateSnapshot(this.host, parentSessionId, signal)
+  }
+  /** @param parentSessionId - Owning session. @param signal - Request lifetime. @returns Update check result JSON. */
+  @Remote('checkCustomUpdate')
+  async checkCustomUpdate(parentSessionId: string, signal: AbortSignal): Promise<string> {
+    return customUpdates.checkCustomUpdate(this.host, parentSessionId, signal)
+  }
+  /** @param parentSessionId - Owning session. @param push - Push the merged branch to origin after a successful build. @param signal - Admission lifetime only. @returns Started update snapshot JSON. */
+  @Remote('startCustomUpdate')
+  async startCustomUpdate(parentSessionId: string, push: boolean, signal: AbortSignal): Promise<string> {
+    return customUpdates.startCustomUpdate(this.host, parentSessionId, push, signal)
   }
   /** @param parentSessionId - Owning session. @param signal - Stream lifetime. @returns Revision-ordered page JSON. */
   @Remote({ name: 'watchCliUpdates', mode: 'stream' })

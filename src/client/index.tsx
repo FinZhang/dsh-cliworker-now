@@ -23,9 +23,18 @@ import { installHarnessNativeContent } from './harness-native-content.tsx'
 import { installHarnessNativeCommandMenu } from './harness-native-command-menu.tsx'
 import { installHarnessReasoningRecords, reasoningRecordsStyles } from './harness-reasoning-records.tsx'
 import { installHarnessNativeTelemetry } from './harness-native-telemetry.tsx'
-import { HARNESS_COMMAND_SOURCE, installHarnessNativeCommands, type HarnessCommandFeatures } from './harness-native-commands.ts'
+import {
+  HARNESS_COMMAND_SOURCE,
+  installHarnessNativeCommands,
+  type HarnessCommandFeatures,
+} from './harness-native-commands.ts'
 import { installHarnessWorkerGoal, workerGoalStyles } from './harness-worker-goal.tsx'
-import { HarnessWorkerFork, HarnessForkNotice, installHarnessForkMenu, installHarnessForkRouting } from './harness-worker-fork.tsx'
+import {
+  HarnessWorkerFork,
+  HarnessForkNotice,
+  installHarnessForkMenu,
+  installHarnessForkRouting,
+} from './harness-worker-fork.tsx'
 import { installHarnessNativeAttachments } from './harness-native-attachments.ts'
 import { useWorkers, type API } from './workers.ts'
 import {
@@ -44,6 +53,7 @@ import {
 import { BrandIcon } from './icons.tsx'
 import { cliUpdateSettingsStyles } from './cli-download-source.tsx'
 import { cliUpdateStyles } from './cli-update-styles.ts'
+import { customUpdateStyles } from './custom-update-styles.ts'
 import { installNativeJobOverlay } from './native-job-overlay.ts'
 import { workerManagementStyles } from './management-styles.ts'
 import { renameCopyStyles } from './rename-copy-styles.ts'
@@ -101,7 +111,13 @@ function installClient(ctx: Context): void {
   installClientLocale(ctx)
   // A live enable/disable swaps the native UI sources and can blank the page; see root-recovery.ts.
   ctx.effect(
-    () => installRootRecovery(browserRootRecoveryEnv(() => t('CLI Worker 刚刚启用或停用，DeepSeek Harness 需要完全退出后重新打开才能恢复界面。'), ctx)),
+    () =>
+      installRootRecovery(
+        browserRootRecoveryEnv(
+          () => t('CLI Worker 刚刚启用或停用，DeepSeek Harness 需要完全退出后重新打开才能恢复界面。'),
+          ctx,
+        ),
+      ),
     'cliworker:root-recovery',
   )
   ctx.effect(() => ctx.remote.$mount(remoteContribution), 'cliworker:remote')
@@ -119,7 +135,12 @@ function installClient(ctx: Context): void {
     const features: HarnessCommandFeatures = {}
     let forks: HarnessWorkerFork | undefined
     const forkListeners = new Set<() => void>()
-    const subscribeForks = (listener: () => void) => { forkListeners.add(listener); return () => { forkListeners.delete(listener) } }
+    const subscribeForks = (listener: () => void) => {
+      forkListeners.add(listener)
+      return () => {
+        forkListeners.delete(listener)
+      }
+    }
     const getForks = () => forks
     // feedbackUi is provided by Harness ui-message-feedback. Read it only in
     // its injected Cordis scope; the command source keeps the live callback.
@@ -128,23 +149,35 @@ function installClient(ctx: Context): void {
       feedback.effect(() => {
         const open = (sessionId: string) => ui.openSession(sessionId)
         features.openFeedback = open
-        return () => { if (features.openFeedback === open) delete features.openFeedback }
+        return () => {
+          if (features.openFeedback === open) delete features.openFeedback
+        }
       })
     })
     scope.inject(['uiWorkspace'], (navigation) => {
       navigation.effect(() => {
-        const services = { sessions: navigation.sessions, uiConversation: navigation.uiConversation, uiWorkspace: navigation.uiWorkspace }
+        const services = {
+          sessions: navigation.sessions,
+          uiConversation: navigation.uiConversation,
+          uiWorkspace: navigation.uiWorkspace,
+        }
         const controller = new HarnessWorkerFork(services, bindings, api)
         forks = controller
         forkListeners.forEach((listener) => listener())
-        features.fork = (sessionId) => { void controller.fork(sessionId) }
+        features.fork = (sessionId) => {
+          void controller.fork(sessionId)
+        }
         features.forkReason = (sessionId) => controller.reason(sessionId)
         const releaseRouting = installHarnessForkRouting(services, controller)
         const releaseMenu = installHarnessForkMenu(navigation, bindings, controller)
         return () => {
-          releaseMenu(); releaseRouting(); controller.dispose()
+          releaseMenu()
+          releaseRouting()
+          controller.dispose()
           if (forks === controller) {
-            forks = undefined; delete features.fork; delete features.forkReason
+            forks = undefined
+            delete features.fork
+            delete features.forkReason
             forkListeners.forEach((listener) => listener())
           }
         }
@@ -155,60 +188,85 @@ function installClient(ctx: Context): void {
     scope.effect(() => () => nativeTelemetry.dispose())
     scope.inject(['inputTriggers', 'commandUi'], (commands) => {
       commands.effect(() => {
-        const attachments = installHarnessNativeAttachments({ sessions: scope.sessions, conversation: scope.conversation, inputTriggers: commands.inputTriggers }, bindings)
+        const attachments = installHarnessNativeAttachments(
+          {
+            sessions: scope.sessions,
+            conversation: scope.conversation,
+            inputTriggers: commands.inputTriggers,
+          },
+          bindings,
+        )
         const dispose = installHarnessNativeCommands(commands, bindings, api, attachments, features)
         const disposeMenu = installHarnessNativeCommandMenu(commands, bindings)
-        return () => { disposeMenu(); dispose(); attachments.dispose() }
+        return () => {
+          disposeMenu()
+          dispose()
+          attachments.dispose()
+        }
       })
     })
     function WorkerPanel(
-      props: PropsRuntime<'sidebar.right.pane.tab'> & PropsRenderSlots<'cliworker.native.sidebar'> & {
-        api: API
-        openNativeSettings?: () => void
-      },
+      props: PropsRuntime<'sidebar.right.pane.tab'> &
+        PropsRenderSlots<'cliworker.native.sidebar'> & {
+          api: API
+          openNativeSettings?: () => void
+        },
     ) {
       useT()
-      const { tab: { visible: panelVisible } } = props.useTabInfo()
+      const {
+        tab: { visible: panelVisible },
+      } = props.useTabInfo()
       const address = props.useSession((session) => session.subagent?.address)
       const parentSessionId = address?.parentSessionId ?? props.sessionId
       return (
         <NativePresentationProvider source={nativeChatSettings}>
           <HarnessPanelVisibleContext.Provider value={panelVisible}>
-          <Panel
-            {...props}
-            sessionId={parentSessionId}
-            visible={panelVisible}
-            activeHarnessSessionId={address?.childSessionId}
-            renderSessionRetention={(workers) => (
-              <ApprovalSessionRetention services={harnessServices} parentSessionId={parentSessionId} workers={workers} />
-            )}
-            renderDshConversation={(child) => (
-              <DshConversation key={child.id} services={scope} child={child} api={api}
-                renderConversation={(reference) => (
-                  <props.SessionProvider session={reference}>
-                    {props.renderSlot('cliworker.native.sidebar', { composerPresentation: 'main' })}
-                  </props.SessionProvider>
-                )}
-              />
-            )}
-            renderHarnessConversation={(worker) => (
-              <HarnessConversation
-                key={worker.id}
-                services={harnessServices}
-                bindings={bindings}
-                attachProjections={nativeTelemetry.attach}
-                api={api}
-                parentSessionId={parentSessionId}
-                worker={worker}
-                renderConversation={(reference) => (
-                  <props.SessionProvider session={reference}>
-                    {props.renderSlot('cliworker.native.sidebar', { composerPresentation: 'main', commandSource: HARNESS_COMMAND_SOURCE,
-                      childImageUploads: worker.harnessConversation?.capabilities.attachments === true })}
-                  </props.SessionProvider>
-                )}
-              />
-            )}
-          />
+            <Panel
+              {...props}
+              sessionId={parentSessionId}
+              visible={panelVisible}
+              activeHarnessSessionId={address?.childSessionId}
+              renderSessionRetention={(workers) => (
+                <ApprovalSessionRetention
+                  services={harnessServices}
+                  parentSessionId={parentSessionId}
+                  workers={workers}
+                />
+              )}
+              renderDshConversation={(child) => (
+                <DshConversation
+                  key={child.id}
+                  services={scope}
+                  child={child}
+                  api={api}
+                  renderConversation={(reference) => (
+                    <props.SessionProvider session={reference}>
+                      {props.renderSlot('cliworker.native.sidebar', { composerPresentation: 'main' })}
+                    </props.SessionProvider>
+                  )}
+                />
+              )}
+              renderHarnessConversation={(worker) => (
+                <HarnessConversation
+                  key={worker.id}
+                  services={harnessServices}
+                  bindings={bindings}
+                  attachProjections={nativeTelemetry.attach}
+                  api={api}
+                  parentSessionId={parentSessionId}
+                  worker={worker}
+                  renderConversation={(reference) => (
+                    <props.SessionProvider session={reference}>
+                      {props.renderSlot('cliworker.native.sidebar', {
+                        composerPresentation: 'main',
+                        commandSource: HARNESS_COMMAND_SOURCE,
+                        childImageUploads: worker.harnessConversation?.capabilities.attachments === true,
+                      })}
+                    </props.SessionProvider>
+                  )}
+                />
+              )}
+            />
           </HarnessPanelVisibleContext.Provider>
         </NativePresentationProvider>
       )
@@ -271,12 +329,14 @@ function installClient(ctx: Context): void {
         settingsStyles +
         cliUpdateSettingsStyles +
         cliUpdateStyles +
+        customUpdateStyles +
         rolePresetStyles +
         workerManagementStyles +
         renameCopyStyles +
         processStyles +
         contextInspectionStyles +
-        reasoningRecordsStyles + workerGoalStyles
+        reasoningRecordsStyles +
+        workerGoalStyles
       document.head.append(style)
       return () => style.remove()
     })
@@ -363,7 +423,12 @@ function installClient(ctx: Context): void {
       }, [snapshot, address])
       return (
         <>
-          <HarnessNativeSessionSupports bindings={bindings} conversation={scope.conversation} forks={workerForks} api={api} />
+          <HarnessNativeSessionSupports
+            bindings={bindings}
+            conversation={scope.conversation}
+            forks={workerForks}
+            api={api}
+          />
           {workerForks && <HarnessForkNotice forks={workerForks} />}
           <Tooltip label={t('打开 CLI Worker')} side="bottom" portal>
             <Button

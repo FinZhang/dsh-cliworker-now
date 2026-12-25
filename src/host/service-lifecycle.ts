@@ -1,6 +1,7 @@
 import { startTemporaryTreeMaintenance } from './temporary-sweep.ts'
 import { CliMaintenance } from './cli-management/maintenance.ts'
 import { CliManagementService } from './cli-management/service.ts'
+import { CustomUpdateManager } from './custom-updates.ts'
 import { ownsDirectSubagent } from './native-subagent-ownership.ts'
 import { AgentNameOverrides, PendingAgentNames, officialRename } from './agent-name-overrides.ts'
 import { AgentNameResolutionError, registerAgentNameTools } from './agent-name-tools.ts'
@@ -267,6 +268,13 @@ export function initialize(host: ServiceContext, ctx: Context, config: Config) {
 
   const temporarySweep = startTemporaryTreeMaintenance(stateDirectory)
 
+  host.pluginUpdates = new CustomUpdateManager({
+    activeWork: () => host.runtime.hasActiveCliWork(),
+    lifetime: host.disposed.signal,
+    backend: host.backend,
+    config: host.options,
+  })
+
   ctx.effect(
     () => () => {
       host.disposed.abort()
@@ -279,6 +287,7 @@ export function initialize(host: ServiceContext, ctx: Context, config: Config) {
         temporarySweep.close(),
         systemProxy?.close(),
         host.cliManagement.close(),
+        host.pluginUpdates.close(),
         host.connections?.close(),
         host.runtime.close(),
         host.accounts.close(),

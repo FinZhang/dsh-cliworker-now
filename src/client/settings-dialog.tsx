@@ -13,13 +13,7 @@ import {
   IconSettingsOutlineRegular,
   IconUserOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import {
-  CLI_IDS,
-  CLI_LABELS,
-  isRetiredCli,
-  type CliId,
-  type Preference,
-} from '../shared/types.ts'
+import { CLI_IDS, CLI_LABELS, isRetiredCli, type CliId, type Preference } from '../shared/types.ts'
 import type { AccountAction, AccountSource, AccountStatus } from '../shared/accounts.ts'
 import { modelName } from '../shared/models.ts'
 import { visibleModelChoices } from '../shared/model-presentation.ts'
@@ -35,21 +29,36 @@ import { GeneralSettingsPane } from './general-settings.tsx'
 import { useCliUpdateData } from './cli-update-data.ts'
 import { navIndicator } from './cli-update-layout.ts'
 import { CliUpdatePane } from './cli-update-page.tsx'
+import { CustomUpdatePane } from './custom-update-page.tsx'
 import { useScrollingMark } from './scrolling-mark.ts'
 import { AccountQueryQueue } from './account-query-queue.ts'
 import { CliExecutableSettings } from './cli-executable-settings.tsx'
 import { NativeChoice } from './native-settings-choice.tsx'
 import { preferenceReadVersion, SettingsPreferenceSaves } from './settings-preference-saves.ts'
-import { settingsCacheMetadata, settingsDisplayPool, type SettingsDisplayCache,
-  type SettingsCatalog as Catalog, type SettingsAccountEntry as AccountEntry, type SettingsCatalogEntry,
+import {
+  settingsCacheMetadata,
+  settingsDisplayPool,
+  type SettingsDisplayCache,
+  type SettingsCatalog as Catalog,
+  type SettingsAccountEntry as AccountEntry,
+  type SettingsCatalogEntry,
 } from './settings-display-cache.ts'
 import { effortLabel, t, useT } from './i18n.ts'
 import { hostText } from './operation-error.ts'
 import type { SettingsCacheMetadata } from '../shared/settings-cache.ts'
 import type { ConnectionCacheInfo } from '../shared/settings-connection.ts'
 import {
-  accountEntryFromPart, actionsKnown, catalogEntryFromPart, CONNECTION_FRESH_MS, ConnectionReceipts, connectionState,
-  freshReceipt, nextExpiry, parseConnectionStatus, slotNeed, type ConnectionChange,
+  accountEntryFromPart,
+  actionsKnown,
+  catalogEntryFromPart,
+  CONNECTION_FRESH_MS,
+  ConnectionReceipts,
+  connectionState,
+  freshReceipt,
+  nextExpiry,
+  parseConnectionStatus,
+  slotNeed,
+  type ConnectionChange,
 } from './settings-connection-view.ts'
 
 interface SettingsDialogProps {
@@ -84,7 +93,10 @@ function providerLoginSummary(account: AccountStatus): { label: string; detail: 
         : ''
     return [
       {
-        label: login.authMethod === 'api' ? t('{provider} API 登录', { provider }) : t('{provider}账号登录', { provider }),
+        label:
+          login.authMethod === 'api'
+            ? t('{provider} API 登录', { provider })
+            : t('{provider}账号登录', { provider }),
         authMethod: login.authMethod,
         email,
       },
@@ -102,10 +114,16 @@ function providerLoginSummary(account: AccountStatus): { label: string; detail: 
   }
 }
 function authenticatedLabel(account: AccountStatus): string {
-  if (isWorkBuddy(account.cli) && /^已登录（(?:www\.)?workbuddy\.(?:cn|ai)）$/u.test(account.summary)) return hostText(account.summary)
+  if (isWorkBuddy(account.cli) && /^已登录（(?:www\.)?workbuddy\.(?:cn|ai)）$/u.test(account.summary))
+    return hostText(account.summary)
   return providerLoginSummary(account)?.label ?? (account.authMethod === 'api' ? t('API 登录') : t('已登录'))
 }
-function connectionStatus(enabled: boolean | undefined, account?: AccountEntry, settingsError = '', now = Date.now()) {
+function connectionStatus(
+  enabled: boolean | undefined,
+  account?: AccountEntry,
+  settingsError = '',
+  now = Date.now(),
+) {
   const state = connectionState(enabled, account, settingsError, now)
   const data = account?.data
   switch (state) {
@@ -121,13 +139,29 @@ function connectionStatus(enabled: boolean | undefined, account?: AccountEntry, 
           : hostText(account?.error || data?.summary) || t('连接失败'),
       }
     case 'unconfigured':
-      return { state, label: data!.installed ? (['claude', 'doubao'].includes(data!.cli) ? hostText(data!.summary) : t('未登录')) : t('未安装') }
+      return {
+        state,
+        label: data!.installed
+          ? ['claude', 'doubao'].includes(data!.cli)
+            ? hostText(data!.summary)
+            : t('未登录')
+          : t('未安装'),
+      }
     case 'connected':
-      return { state, label: data!.state === 'configured' ? hostText(data!.summary)?.trim() || t('已配置') : authenticatedLabel(data!) }
+      return {
+        state,
+        label:
+          data!.state === 'configured'
+            ? hostText(data!.summary)?.trim() || t('已配置')
+            : authenticatedLabel(data!),
+      }
     case 'unverified':
       return {
         state,
-        label: data!.state === 'authenticated' ? authenticatedLabel(data!) : hostText(data!.summary)?.trim() || t('已配置'),
+        label:
+          data!.state === 'authenticated'
+            ? authenticatedLabel(data!)
+            : hostText(data!.summary)?.trim() || t('已配置'),
       }
     // A sign-in receipt past its ten minutes is neutral until the Host has checked it again.
     case 'expired':
@@ -139,7 +173,8 @@ function connectionStatus(enabled: boolean | undefined, account?: AccountEntry, 
 /** The connection snapshot this dialog may reuse: this machine's CLIs, from the same response (Host instance) as the rest of settingsCache. */
 function connectionSnapshot(api: API, metadata: SettingsCacheMetadata | undefined) {
   const connections = metadata?.connections
-  if (!connections || !api.cliworker.settingsConnectionStatus || !api.cliworker.watchSettingsConnections) return
+  if (!connections || !api.cliworker.settingsConnectionStatus || !api.cliworker.watchSettingsConnections)
+    return
   return connections
 }
 const without = <T,>(entries: Partial<Record<CliId, T>>, id: CliId) => {
@@ -168,7 +203,9 @@ function OpenSettingsDialog({
   const [cli, setCli] = useState<CliId>(
     !initialCli ? 'antigravity' : isRetiredCli(initialCli) ? 'hermes' : initialCli,
   )
-  const [page, setPage] = useState<'cli' | 'roles' | 'general' | 'update'>(initialCli ? 'cli' : 'general')
+  const [page, setPage] = useState<'cli' | 'roles' | 'general' | 'update' | 'plugin'>(
+    initialCli ? 'cli' : 'general',
+  )
   const openCli = useRef<CliId>(undefined)
   openCli.current = page === 'cli' ? cli : undefined
   // One subscription per open dialog: the navigation badge and the page share it. The page itself
@@ -188,7 +225,12 @@ function OpenSettingsDialog({
   const [preferenceSaves, setPreferenceSaves] = useState(fallbackSaves)
   const displayCache = useRef<SettingsDisplayCache>(undefined)
   const mounted = useRef(true)
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const enabledRef = useRef(enabled)
   enabledRef.current = enabled
   const probes = useRef(new AccountQueryQueue<CliId>())
@@ -218,99 +260,128 @@ function OpenSettingsDialog({
   }
 
   /** A direct read is shown only when it is not older than the revision on screen. */
-  const admitRead = useCallback((id: CliId, cache: ConnectionCacheInfo | undefined, slot: 'account' | 'catalog') => {
-    const current = receipts.current
-    if (!current) return true
-    const verdict = current.read(id, cache)
-    if (verdict === 'drop') return false
-    if (verdict === 'newer') {
-      // The Host invalidated after the last snapshot: the other slot and drafts belong to the old scope.
-      ;(displayCache.current?.preferenceSaves ?? fallbackSaves).invalidate(id)
-      if (slot === 'account') setCatalogEntries(old => without(old, id))
-      else setAccounts(old => without(old, id))
-    }
-    return true
-  }, [fallbackSaves])
-  const applyConnection = useCallback((change: ConnectionChange) => {
-    const id = change.cli
-    if (!enabledRef.current?.[id]) return
-    if (change.revisionChanged) {
-      probes.current.cancel(id)
-      displayCache.current?.invalidate(id)
-      if (!displayCache.current) fallbackSaves.invalidate(id)
-    }
-    const { account, catalog } = change.parts
-    if (change.revisionChanged || account)
-      setAccounts(old => {
-        const entry = account && accountEntryFromPart(account)
-        return entry ? { ...old, [id]: entry } : without(old, id)
-      })
-    if (change.revisionChanged || catalog)
-      setCatalogEntries(old => {
-        const entry = catalog && catalogEntryFromPart(catalog, preferences.current[id])
-        return entry ? { ...old, [id]: entry } : without(old, id)
-      })
-  }, [fallbackSaves])
+  const admitRead = useCallback(
+    (id: CliId, cache: ConnectionCacheInfo | undefined, slot: 'account' | 'catalog') => {
+      const current = receipts.current
+      if (!current) return true
+      const verdict = current.read(id, cache)
+      if (verdict === 'drop') return false
+      if (verdict === 'newer') {
+        // The Host invalidated after the last snapshot: the other slot and drafts belong to the old scope.
+        ;(displayCache.current?.preferenceSaves ?? fallbackSaves).invalidate(id)
+        if (slot === 'account') setCatalogEntries((old) => without(old, id))
+        else setAccounts((old) => without(old, id))
+      }
+      return true
+    },
+    [fallbackSaves],
+  )
+  const applyConnection = useCallback(
+    (change: ConnectionChange) => {
+      const id = change.cli
+      if (!enabledRef.current?.[id]) return
+      if (change.revisionChanged) {
+        probes.current.cancel(id)
+        displayCache.current?.invalidate(id)
+        if (!displayCache.current) fallbackSaves.invalidate(id)
+      }
+      const { account, catalog } = change.parts
+      if (change.revisionChanged || account)
+        setAccounts((old) => {
+          const entry = account && accountEntryFromPart(account)
+          return entry ? { ...old, [id]: entry } : without(old, id)
+        })
+      if (change.revisionChanged || catalog)
+        setCatalogEntries((old) => {
+          const entry = catalog && catalogEntryFromPart(catalog, preferences.current[id])
+          return entry ? { ...old, [id]: entry } : without(old, id)
+        })
+    },
+    [fallbackSaves],
+  )
 
-  const readCatalog = useCallback(async (id: CliId, signal: AbortSignal, force = false,
-    cache = displayCache.current, version = cache?.version(id)) => {
-    try {
-      if (cache && cache.version(id) !== version) throw new Error(t('设置来源已变化，请刷新状态'))
-      const next: Catalog = JSON.parse(value(await (force
-        ? api.cliworker.refreshCatalogForCli(sessionId, id, signal)
-        : api.cliworker.catalogForCli(sessionId, id, signal))))
-      if (next.cli !== id || !Array.isArray(next.models)) throw new Error(t('收到不匹配的 CLI 模型目录，请重试'))
-      if (signal.aborted) return
-      if (cache && cache.version(id) !== version) throw new Error(t('设置来源已变化，请刷新状态'))
-      if (!admitRead(id, next.cache, 'catalog')) throw new Error(t('设置来源已变化，请刷新状态'))
-      const entry = { data: next, loading: false }
-      cache?.catalog(id, entry, version)
-      setCatalogEntries(old => ({ ...old, [id]: entry }))
-    } catch (error) {
-      if (signal.aborted) return
-      const entry = { loading: false, error: operationMessage(error) }
-      cache?.catalog(id, entry, version)
-      setCatalogEntries(old => ({ ...old, [id]: entry }))
-    }
-  }, [api, sessionId, admitRead])
-  const refreshCatalog = useCallback((id: CliId, force = false) => {
-    if (!enabledRef.current?.[id]) return
-    if (force) (displayCache.current?.preferenceSaves ?? fallbackSaves).invalidate(id)
-    if (probes.current.enqueue(id, signal => readCatalog(id, signal, force), force))
-      setCatalogEntries(old => ({ ...old, [id]: { loading: true } }))
-  }, [readCatalog, fallbackSaves])
+  const readCatalog = useCallback(
+    async (
+      id: CliId,
+      signal: AbortSignal,
+      force = false,
+      cache = displayCache.current,
+      version = cache?.version(id),
+    ) => {
+      try {
+        if (cache && cache.version(id) !== version) throw new Error(t('设置来源已变化，请刷新状态'))
+        const next: Catalog = JSON.parse(
+          value(
+            await (force
+              ? api.cliworker.refreshCatalogForCli(sessionId, id, signal)
+              : api.cliworker.catalogForCli(sessionId, id, signal)),
+          ),
+        )
+        if (next.cli !== id || !Array.isArray(next.models))
+          throw new Error(t('收到不匹配的 CLI 模型目录，请重试'))
+        if (signal.aborted) return
+        if (cache && cache.version(id) !== version) throw new Error(t('设置来源已变化，请刷新状态'))
+        if (!admitRead(id, next.cache, 'catalog')) throw new Error(t('设置来源已变化，请刷新状态'))
+        const entry = { data: next, loading: false }
+        cache?.catalog(id, entry, version)
+        setCatalogEntries((old) => ({ ...old, [id]: entry }))
+      } catch (error) {
+        if (signal.aborted) return
+        const entry = { loading: false, error: operationMessage(error) }
+        cache?.catalog(id, entry, version)
+        setCatalogEntries((old) => ({ ...old, [id]: entry }))
+      }
+    },
+    [api, sessionId, admitRead],
+  )
+  const refreshCatalog = useCallback(
+    (id: CliId, force = false) => {
+      if (!enabledRef.current?.[id]) return
+      if (force) (displayCache.current?.preferenceSaves ?? fallbackSaves).invalidate(id)
+      if (probes.current.enqueue(id, (signal) => readCatalog(id, signal, force), force))
+        setCatalogEntries((old) => ({ ...old, [id]: { loading: true } }))
+    },
+    [readCatalog, fallbackSaves],
+  )
   const refreshAccount = useCallback(
     (id: CliId, replace = false, clearPrevious = false, force = false) => {
       if (!enabledRef.current?.[id]) return
       if (probes.current.has(id) && !replace) {
         // The page was opened while this CLI still has a read in flight (often its catalog after a
         // cached account summary): read the account fresh once that slot is free.
-        if (force) probes.current.whenIdle(id, () => {
-          if (!mounted.current || openCli.current !== id || actionsKnown(accountsLatest.current[id])) return
-          refreshAccountLatest.current(id, false, false, true)
-        })
+        if (force)
+          probes.current.whenIdle(id, () => {
+            if (!mounted.current || openCli.current !== id || actionsKnown(accountsLatest.current[id])) return
+            refreshAccountLatest.current(id, false, false, true)
+          })
         return
       }
       displayCache.current?.invalidate(id, replace || clearPrevious)
       if (!displayCache.current && (replace || clearPrevious)) fallbackSaves.invalidate(id)
-      const cache = displayCache.current, version = cache?.version(id)
+      const cache = displayCache.current,
+        version = cache?.version(id)
       setAccounts((old) => ({
         ...old,
         [id]: { data: clearPrevious ? undefined : old[id]?.data, loading: true },
       }))
-      if (displayCache.current) setCatalogEntries(old => ({ ...old, [id]: { loading: true } }))
+      if (displayCache.current) setCatalogEntries((old) => ({ ...old, [id]: { loading: true } }))
       probes.current.enqueue(
         id,
         async (signal) => {
           try {
             const fresh = api.cliworker.refreshAccountStatus
             const read = async (refresh: boolean) => {
-              const next: AccountStatus = JSON.parse(value(await (refresh && fresh
-                ? fresh(sessionId, id, signal)
-                : api.cliworker.accountStatus(sessionId, id, signal))))
+              const next: AccountStatus = JSON.parse(
+                value(
+                  await (refresh && fresh
+                    ? fresh(sessionId, id, signal)
+                    : api.cliworker.accountStatus(sessionId, id, signal)),
+                ),
+              )
               if (next.cli !== id) throw new Error(t('收到不匹配的 CLI 账号状态，请重试'))
               if (cache && cache.version(id) !== version) throw new Error(t('账号来源已变化，请刷新状态'))
-              if (!signal.aborted && !admitRead(id, next.cache, 'account')) throw new Error(t('账号来源已变化，请刷新状态'))
+              if (!signal.aborted && !admitRead(id, next.cache, 'account'))
+                throw new Error(t('账号来源已变化，请刷新状态'))
               return next
             }
             const first = replace || force
@@ -319,8 +390,13 @@ function OpenSettingsDialog({
             // An older Host without connection snapshots may answer from its background cache: the
             // summary is shown at once, but login and sign-out handles only come with a fresh read.
             // With snapshots the handles are read right before an account operation instead.
-            if (!handles && fresh && !connectionsSupported.current && !signal.aborted &&
-              (next.cache?.stale || openCli.current === id)) {
+            if (
+              !handles &&
+              fresh &&
+              !connectionsSupported.current &&
+              !signal.aborted &&
+              (next.cache?.stale || openCli.current === id)
+            ) {
               setAccounts((old) => ({ ...old, [id]: { data: next, loading: true } }))
               next = await read(true)
               handles = true
@@ -352,71 +428,93 @@ function OpenSettingsDialog({
   catalogsLatest.current = catalogEntries
 
   /** Missing or expired slots of a CLI that is not on screen: the bounded queue, never a forced refresh. */
-  const queueMissing = useCallback((id: CliId, account: boolean, catalog: boolean) => {
-    if (!enabledRef.current?.[id] || (!account && !catalog)) return
-    const queued = probes.current.enqueue(id, async (signal) => {
-      if (account) {
-        try {
-          const next: AccountStatus = JSON.parse(value(await api.cliworker.accountStatus(sessionId, id, signal)))
-          if (next.cli !== id) throw new Error(t('收到不匹配的 CLI 账号状态，请重试'))
-          if (!signal.aborted && admitRead(id, next.cache, 'account'))
-            setAccounts(old => ({ ...old, [id]: { data: next, loading: false, handles: next.cache === undefined } }))
-        } catch (error) {
-          if (!signal.aborted) setAccounts(old => ({ ...old, [id]: { loading: false, error: operationMessage(error) } }))
+  const queueMissing = useCallback(
+    (id: CliId, account: boolean, catalog: boolean) => {
+      if (!enabledRef.current?.[id] || (!account && !catalog)) return
+      const queued = probes.current.enqueue(id, async (signal) => {
+        if (account) {
+          try {
+            const next: AccountStatus = JSON.parse(
+              value(await api.cliworker.accountStatus(sessionId, id, signal)),
+            )
+            if (next.cli !== id) throw new Error(t('收到不匹配的 CLI 账号状态，请重试'))
+            if (!signal.aborted && admitRead(id, next.cache, 'account'))
+              setAccounts((old) => ({
+                ...old,
+                [id]: { data: next, loading: false, handles: next.cache === undefined },
+              }))
+          } catch (error) {
+            if (!signal.aborted)
+              setAccounts((old) => ({ ...old, [id]: { loading: false, error: operationMessage(error) } }))
+          }
         }
-      }
-      if (catalog && !signal.aborted) await readCatalog(id, signal)
-    })
-    if (!queued) return
-    if (account) setAccounts(old => ({ ...old, [id]: { data: old[id]?.data, loading: true } }))
-    if (catalog) setCatalogEntries(old => ({ ...old, [id]: { data: old[id]?.data, loading: true } }))
-  }, [api, sessionId, admitRead, readCatalog])
+        if (catalog && !signal.aborted) await readCatalog(id, signal)
+      })
+      if (!queued) return
+      if (account) setAccounts((old) => ({ ...old, [id]: { data: old[id]?.data, loading: true } }))
+      if (catalog) setCatalogEntries((old) => ({ ...old, [id]: { data: old[id]?.data, loading: true } }))
+    },
+    [api, sessionId, admitRead, readCatalog],
+  )
   /** The CLI on screen: the Host answers at once and starts only its missing or expired reads. */
-  const requestStatus = useCallback(async (id: CliId) => {
-    const read = api.cliworker.settingsConnectionStatus, current = receipts.current
-    if (!read || !current || !enabledRef.current?.[id]) return
-    const ticket = current.ticket, controller = new AbortController()
-    statusRequests.current.add(controller)
-    try {
-      const raw: unknown = JSON.parse(value(await read(sessionId, id, controller.signal)))
-      if (controller.signal.aborted || receipts.current !== current) return
-      const answer = parseConnectionStatus(raw)
-      const change = current.status(raw, ticket)
-      if (change) applyConnection(change)
-      if (!answer) return
-      // A slot the Host neither has nor is reading still gets the bounded direct read. A loading
-      // account also gets one: it joins the Host's running read, and an account paused after an
-      // unconfirmed cleanup is reported only by a direct read, never by the snapshot.
-      const idle = (part: { value?: unknown; loading: boolean; error?: string }) =>
-        part.value === undefined && !part.loading && !part.error
-      queueMissing(id, idle(answer.account) || answer.account.loading, !!change && idle(answer.catalog))
-    } catch {
-      // Without a quick answer this CLI still gets the bounded direct read.
-      if (!controller.signal.aborted && receipts.current === current && mounted.current) {
-        const now = Date.now()
-        queueMissing(id, !!slotNeed(accountsLatest.current[id], now), !!slotNeed(catalogsLatest.current[id], now))
+  const requestStatus = useCallback(
+    async (id: CliId) => {
+      const read = api.cliworker.settingsConnectionStatus,
+        current = receipts.current
+      if (!read || !current || !enabledRef.current?.[id]) return
+      const ticket = current.ticket,
+        controller = new AbortController()
+      statusRequests.current.add(controller)
+      try {
+        const raw: unknown = JSON.parse(value(await read(sessionId, id, controller.signal)))
+        if (controller.signal.aborted || receipts.current !== current) return
+        const answer = parseConnectionStatus(raw)
+        const change = current.status(raw, ticket)
+        if (change) applyConnection(change)
+        if (!answer) return
+        // A slot the Host neither has nor is reading still gets the bounded direct read. A loading
+        // account also gets one: it joins the Host's running read, and an account paused after an
+        // unconfirmed cleanup is reported only by a direct read, never by the snapshot.
+        const idle = (part: { value?: unknown; loading: boolean; error?: string }) =>
+          part.value === undefined && !part.loading && !part.error
+        queueMissing(id, idle(answer.account) || answer.account.loading, !!change && idle(answer.catalog))
+      } catch {
+        // Without a quick answer this CLI still gets the bounded direct read.
+        if (!controller.signal.aborted && receipts.current === current && mounted.current) {
+          const now = Date.now()
+          queueMissing(
+            id,
+            !!slotNeed(accountsLatest.current[id], now),
+            !!slotNeed(catalogsLatest.current[id], now),
+          )
+        }
+      } finally {
+        statusRequests.current.delete(controller)
       }
-    } finally {
-      statusRequests.current.delete(controller)
-    }
-  }, [api, sessionId, applyConnection, queueMissing])
+    },
+    [api, sessionId, applyConnection, queueMissing],
+  )
   /** Right before an account operation: current actions and login ids, never cached handles. */
-  const prepareAccount = useCallback(async (id: CliId, signal: AbortSignal): Promise<AccountStatus | undefined> => {
-    const fresh = api.cliworker.refreshAccountStatus
-    const shown = accountsLatest.current[id]
-    if (!fresh || (!connectionsSupported.current && actionsKnown(shown))) return shown?.data
-    setAccounts(old => ({ ...old, [id]: { data: old[id]?.data, loading: true } }))
-    try {
-      const next: AccountStatus = JSON.parse(value(await fresh(sessionId, id, signal)))
-      if (next.cli !== id) throw new Error(t('收到不匹配的 CLI 账号状态，请重试'))
-      if (signal.aborted) return
-      if (!admitRead(id, next.cache, 'account')) throw new Error(t('账号来源已变化，请刷新状态'))
-      setAccounts(old => ({ ...old, [id]: { data: next, loading: false, handles: true } }))
-      return next
-    } catch (error) {
-      if (!signal.aborted) setAccounts(old => ({ ...old, [id]: { loading: false, error: operationMessage(error) } }))
-    }
-  }, [api, sessionId, admitRead])
+  const prepareAccount = useCallback(
+    async (id: CliId, signal: AbortSignal): Promise<AccountStatus | undefined> => {
+      const fresh = api.cliworker.refreshAccountStatus
+      const shown = accountsLatest.current[id]
+      if (!fresh || (!connectionsSupported.current && actionsKnown(shown))) return shown?.data
+      setAccounts((old) => ({ ...old, [id]: { data: old[id]?.data, loading: true } }))
+      try {
+        const next: AccountStatus = JSON.parse(value(await fresh(sessionId, id, signal)))
+        if (next.cli !== id) throw new Error(t('收到不匹配的 CLI 账号状态，请重试'))
+        if (signal.aborted) return
+        if (!admitRead(id, next.cache, 'account')) throw new Error(t('账号来源已变化，请刷新状态'))
+        setAccounts((old) => ({ ...old, [id]: { data: next, loading: false, handles: true } }))
+        return next
+      } catch (error) {
+        if (!signal.aborted)
+          setAccounts((old) => ({ ...old, [id]: { loading: false, error: operationMessage(error) } }))
+      }
+    },
+    [api, sessionId, admitRead],
+  )
 
   useEffect(() => {
     const controller = new AbortController()
@@ -428,7 +526,9 @@ function OpenSettingsDialog({
         const next = readEnabled(raw)
         const metadata = settingsCacheMetadata(JSON.parse(raw).settingsCache)
         if (controller.signal.aborted) return
-        displayCache.current = metadata ? settingsDisplayPool(api).resolve(metadata, next, readVersion) : undefined
+        displayCache.current = metadata
+          ? settingsDisplayPool(api).resolve(metadata, next, readVersion)
+          : undefined
         const saves = displayCache.current?.preferenceSaves ?? fallbackSaves
         if (!metadata) for (const id of CLI_IDS) saves.sync(id, readVersion)
         setPreferenceSaves(saves)
@@ -447,7 +547,9 @@ function OpenSettingsDialog({
           for (const change of initial) {
             if (!next[change.cli]) continue
             const account = change.parts.account && accountEntryFromPart(change.parts.account)
-            const catalog = change.parts.catalog && catalogEntryFromPart(change.parts.catalog, preferences.current[change.cli])
+            const catalog =
+              change.parts.catalog &&
+              catalogEntryFromPart(change.parts.catalog, preferences.current[change.cli])
             if (account) accounts[change.cli] = account
             if (catalog) catalogs[change.cli] = catalog
           }
@@ -500,7 +602,11 @@ function OpenSettingsDialog({
         for await (const item of stream) {
           if (controller.signal.aborted || receipts.current !== current) return
           let raw: unknown
-          try { raw = JSON.parse(item.value) } catch { raw = undefined }
+          try {
+            raw = JSON.parse(item.value)
+          } catch {
+            raw = undefined
+          }
           for (const change of current.snapshot(raw, item.generation) ?? []) applyConnection(change)
           item.accept()
         }
@@ -582,11 +688,11 @@ function OpenSettingsDialog({
   useEffect(() => {
     const now = Date.now()
     const deadline = nextExpiry(
-      [...Object.values(accounts), ...Object.values(catalogEntries)].map(entry => entry?.data?.cache),
+      [...Object.values(accounts), ...Object.values(catalogEntries)].map((entry) => entry?.data?.cache),
       now,
     )
     if (deadline === undefined) return
-    const timer = setTimeout(() => tick(n => n + 1), Math.min(CONNECTION_FRESH_MS, deadline - now) + 1)
+    const timer = setTimeout(() => tick((n) => n + 1), Math.min(CONNECTION_FRESH_MS, deadline - now) + 1)
     return () => clearTimeout(timer)
   }, [accounts, catalogEntries, expiryTick])
 
@@ -598,8 +704,8 @@ function OpenSettingsDialog({
     if (!api.cliworker.refreshAccountStatus) return
     refreshAccount(cli, false, false, true)
   }, [page, cli, openAccount, api, refreshAccount])
-  const freshBeforeAction = !!api.cliworker.refreshAccountStatus &&
-    (connectionsSupported.current || !actionsKnown(accounts[cli]))
+  const freshBeforeAction =
+    !!api.cliworker.refreshAccountStatus && (connectionsSupported.current || !actionsKnown(accounts[cli]))
 
   async function toggleCli(id: CliId, nextValue: boolean) {
     if (!enabled || toggleController.current) return
@@ -697,6 +803,20 @@ function OpenSettingsDialog({
             variant="ghost"
             size="md"
             className="cwn-settings-nav-primary"
+            aria-label={t('插件更新')}
+            aria-pressed={page === 'plugin'}
+            onClick={() => void leave(() => setPage('plugin'))}
+          >
+            <span className="cwn-settings-nav-icon" aria-hidden="true">
+              <IconRefreshOutlineRegular size={20} />
+            </span>
+            <span className="cwn-settings-nav-label">{t('插件更新')}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="md"
+            className="cwn-settings-nav-primary"
             aria-label={t('CLI 连接')}
             aria-expanded={cliExpanded}
             aria-controls={cliGroupId}
@@ -772,6 +892,8 @@ function OpenSettingsDialog({
               })
             }
           />
+        ) : page === 'plugin' ? (
+          <CustomUpdatePane api={api} sessionId={sessionId} />
         ) : (
           <CliSettings
             accountClose={accountClose}
@@ -786,12 +908,12 @@ function OpenSettingsDialog({
             catalogEntry={catalogEntries[cli]}
             preferenceSaves={preferenceSaves}
             onRefreshModels={() => refreshCatalog(cli, true)}
-            onPreferenceSaved={preference => {
+            onPreferenceSaved={(preference) => {
               const id = preference.cli ?? 'antigravity'
               preferences.current = { ...preferences.current, [id]: preference }
               displayCache.current?.preference(id, preference)
               if (!mounted.current) return
-              setCatalogEntries(old => {
+              setCatalogEntries((old) => {
                 const entry = old[id]
                 return entry?.data ? { ...old, [id]: { ...entry, data: { ...entry.data, preference } } } : old
               })
@@ -799,7 +921,7 @@ function OpenSettingsDialog({
             connection={connectionStatus(enabled?.[cli], accounts[cli], settingsError)}
             onRefreshAccount={(replace = true, clearPrevious) => refreshAccount(cli, replace, clearPrevious)}
             freshBeforeAction={freshBeforeAction}
-            onPrepareAccount={signal => prepareAccount(cli, signal)}
+            onPrepareAccount={(signal) => prepareAccount(cli, signal)}
             onToggle={(next) => void toggleCli(cli, next)}
             toggleBusy={!!togglingCli}
             toggling={togglingCli === cli}
@@ -811,7 +933,6 @@ function OpenSettingsDialog({
     </Modal>
   )
 }
-
 
 function SectionProgress({ loading, label }: { loading: boolean; label: string }) {
   return (
@@ -859,16 +980,16 @@ function AccountSummary({
                 : authenticated && connection.state === 'unknown'
                   ? connection.label
                   : authenticated
-                  ? authenticatedLabel(data)
-                  : data?.state === 'unconfigured'
-                    ? data.installed
-                      ? data.cli === 'claude' || data.cli === 'doubao'
-                        ? hostText(data.summary)
-                        : t('未登录')
-                      : t('未安装')
-                    : data?.state === 'configured'
-                      ? connection.label
-                      : hostText(data?.summary) || t('状态待确认')
+                    ? authenticatedLabel(data)
+                    : data?.state === 'unconfigured'
+                      ? data.installed
+                        ? data.cli === 'claude' || data.cli === 'doubao'
+                          ? hostText(data.summary)
+                          : t('未登录')
+                        : t('未安装')
+                      : data?.state === 'configured'
+                        ? connection.label
+                        : hostText(data?.summary) || t('状态待确认')
   return (
     <div
       className="cwn-account-summary"
@@ -1049,17 +1170,17 @@ function CliSettings({
     const applyCatalog = (next: Catalog) => {
       setCatalog(next)
       if (!next.models.length)
-        setModelError(next.notice ? operationMessage(next.notice) : t('此 CLI 未返回可用模型，请登录或刷新重试'))
+        setModelError(
+          next.notice ? operationMessage(next.notice) : t('此 CLI 未返回可用模型，请登录或刷新重试'),
+        )
       const preference = preferenceSaves.snapshot(cli).preference ?? next.preference
       const preferred = preference ? modelName(preference) : ''
       const saved = next.models.find(
         (item) =>
-          item.id === preferred ||
-          Object.values(item.variants ?? {}).includes(preference?.model ?? ''),
+          item.id === preferred || Object.values(item.variants ?? {}).includes(preference?.model ?? ''),
       )
       const chosen = preference ? saved : visibleModelChoices(next.models)[0]
-      if (preference && !saved && next.models.length)
-        setModelError(t('原默认模型已不可用，请重新选择模型'))
+      if (preference && !saved && next.models.length) setModelError(t('原默认模型已不可用，请重新选择模型'))
       const effort =
         preference && chosen?.efforts?.includes(preference.effort)
           ? preference.effort
@@ -1104,20 +1225,40 @@ function CliSettings({
     return () => {
       controller.abort()
     }
-  }, [api, sessionId, cli, enabled, account, modelRevision, preferenceSaves, warmCatalogs,
-    catalogEntry?.loading, catalogEntry?.error, catalogEntry?.data?.models, catalogEntry?.data?.notice])
+  }, [
+    api,
+    sessionId,
+    cli,
+    enabled,
+    account,
+    modelRevision,
+    preferenceSaves,
+    warmCatalogs,
+    catalogEntry?.loading,
+    catalogEntry?.error,
+    catalogEntry?.data?.models,
+    catalogEntry?.data?.notice,
+  ])
   const inactive = !enabled || toggling
   const settingsPending = enabled === undefined && !settingsError
   const accountLoading = !settingsError && enabled !== false && (!account || account.loading)
   const supportedEfforts = catalog?.models.find((item) => item.id === model)?.efforts ?? []
   // A snapshot catalog past its receipt is display only until the Host has read it again.
-  const catalogExpired = warmCatalogs && !!catalogEntry?.data?.cache && !freshReceipt(catalogEntry.data.cache, Date.now())
-  const choiceDisabled = inactive || pathChanging || modelLoading || accountLoading || accountBusy || !catalog || catalogExpired
+  const catalogExpired =
+    warmCatalogs && !!catalogEntry?.data?.cache && !freshReceipt(catalogEntry.data.cache, Date.now())
+  const choiceDisabled =
+    inactive || pathChanging || modelLoading || accountLoading || accountBusy || !catalog || catalogExpired
   function savePreference(preference: Preference) {
-    preferenceSaves.stage(preference, async (next, signal) => {
-      const saved = JSON.parse(value(await api.cliworker.configure(sessionId, JSON.stringify(next), signal)))
-      return saved?.cli === cli && typeof saved.model === 'string' ? saved as Preference : next
-    }, onPreferenceSaved)
+    preferenceSaves.stage(
+      preference,
+      async (next, signal) => {
+        const saved = JSON.parse(
+          value(await api.cliworker.configure(sessionId, JSON.stringify(next), signal)),
+        )
+        return saved?.cli === cli && typeof saved.model === 'string' ? (saved as Preference) : next
+      },
+      onPreferenceSaved,
+    )
   }
   const changeModel = (id: string) => {
     if (choiceDisabled) return
@@ -1151,7 +1292,8 @@ function CliSettings({
     setRelease('running')
     setReleaseError('')
     try {
-      if (!api.cliworker.recoverCliCleanup) throw new Error(t('当前插件 Host 不支持此账号操作，请更新插件后重试'))
+      if (!api.cliworker.recoverCliCleanup)
+        throw new Error(t('当前插件 Host 不支持此账号操作，请更新插件后重试'))
       value(await api.cliworker.recoverCliCleanup(sessionId, cli, new AbortController().signal))
       setRelease(undefined)
       preferenceSaves.invalidate(cli)
@@ -1198,18 +1340,20 @@ function CliSettings({
     // Before the fresh read only WorkBuddy's target is known: all of its account actions are desktop ones.
     const target = item ? item.target : handlesPending && isWorkBuddy(cli) ? 'desktop' : undefined
     const label =
-      target === 'desktop' ? t(account?.data?.state === 'unconfigured' ? '登录' : '在桌面端管理') : target === 'models'
-        ? id === 'login'
-          ? t('登录设置')
-          : t('打开原生设置')
-        : (hostText(item?.label) ??
-          (id === 'logout'
-            ? t('退出登录')
-            : id === 'manage'
-              ? t('账号终端')
-              : ['omp', 'pi', 'hermes', 'opencode'].includes(cli)
-                ? t('登录设置')
-                : t('登录 / 切换账号')))
+      target === 'desktop'
+        ? t(account?.data?.state === 'unconfigured' ? '登录' : '在桌面端管理')
+        : target === 'models'
+          ? id === 'login'
+            ? t('登录设置')
+            : t('打开原生设置')
+          : (hostText(item?.label) ??
+            (id === 'logout'
+              ? t('退出登录')
+              : id === 'manage'
+                ? t('账号终端')
+                : ['omp', 'pi', 'hermes', 'opencode'].includes(cli)
+                  ? t('登录设置')
+                  : t('登录 / 切换账号')))
     return (
       <Button
         type="button"
@@ -1285,7 +1429,9 @@ function CliSettings({
           <BrandIcon cli={cli} size={40} />
           <div>
             <h2>{CLI_LABELS[cli]}</h2>
-            <p className="cwn-cli-subtitle">{isWorkBuddy(cli) ? t(WORKBUDDY_EXPERIMENTAL_NOTICE) : t('管理账号与模型偏好')}</p>
+            <p className="cwn-cli-subtitle">
+              {isWorkBuddy(cli) ? t(WORKBUDDY_EXPERIMENTAL_NOTICE) : t('管理账号与模型偏好')}
+            </p>
           </div>
         </div>
         <div className="cwn-cli-toggle">
@@ -1309,7 +1455,10 @@ function CliSettings({
         <div className="cwn-settings-section-head">
           <h3>{t('账号与登录')}</h3>
           <div className="cwn-settings-section-tools">
-            <SectionProgress loading={accountLoading} label={t('正在读取 {cli} 账号…', { cli: CLI_LABELS[cli] })} />
+            <SectionProgress
+              loading={accountLoading}
+              label={t('正在读取 {cli} 账号…', { cli: CLI_LABELS[cli] })}
+            />
             <Tooltip label={t('刷新登录状态')} side="top" portal>
               <Button
                 type="button"
@@ -1350,9 +1499,16 @@ function CliSettings({
                 {t('解除暂停')}
               </Button>
             ) : isWorkBuddy(cli) ? (
-              account?.data?.installed && ((handlesPending || account.data.actions.some(item => item.target === 'desktop')) &&
-                api.cliworker.accountDesktopStart && api.cliworker.accountDesktopWatch && api.cliworker.accountDesktopRespond && api.cliworker.accountDesktopStop
-                ? accountAction('manage') : <span className="cwn-cli-subtitle">{t('在 WorkBuddy 桌面端管理')}</span>)
+              account?.data?.installed &&
+              ((handlesPending || account.data.actions.some((item) => item.target === 'desktop')) &&
+              api.cliworker.accountDesktopStart &&
+              api.cliworker.accountDesktopWatch &&
+              api.cliworker.accountDesktopRespond &&
+              api.cliworker.accountDesktopStop ? (
+                accountAction('manage')
+              ) : (
+                <span className="cwn-cli-subtitle">{t('在 WorkBuddy 桌面端管理')}</span>
+              ))
             ) : multiAccount ? (
               <Button
                 type="button"
@@ -1366,7 +1522,8 @@ function CliSettings({
                   accountBusy ||
                   saving ||
                   pathChanging ||
-                  (!handlesPending && !account?.data?.actions.some((item) => item.id === 'login' && item.target !== 'models'))
+                  (!handlesPending &&
+                    !account?.data?.actions.some((item) => item.id === 'login' && item.target !== 'models'))
                 }
                 onClick={() => {
                   if (inactive) return
@@ -1384,17 +1541,28 @@ function CliSettings({
               accountAction('login')
             )}
             {/* ZCode's desktop-bundled CLI has no terminal UI: once the Host says so, the entry is hidden, not disabled. */}
-            {!cleanupBlocked && !isWorkBuddy(cli) && cli !== 'doubao' &&
-              !(cli === 'zcode' && !!account?.data?.installed && !account.data.actions.some((item) => item.id === 'manage')) &&
+            {!cleanupBlocked &&
+              !isWorkBuddy(cli) &&
+              cli !== 'doubao' &&
+              !(
+                cli === 'zcode' &&
+                !!account?.data?.installed &&
+                !account.data.actions.some((item) => item.id === 'manage')
+              ) &&
               accountAction('manage')}
           </div>
         </div>
-        {cli === 'doubao' && enabled === true && !settingsError && !account?.error &&
-          account?.data && !account.data.installed && account.data.state === 'unconfigured' && (
-          <p className="cwn-settings-notice cwn-setting-description" role="status">
-            {hostText(account.data.summary)}
-          </p>
-        )}
+        {cli === 'doubao' &&
+          enabled === true &&
+          !settingsError &&
+          !account?.error &&
+          account?.data &&
+          !account.data.installed &&
+          account.data.state === 'unconfigured' && (
+            <p className="cwn-settings-notice cwn-setting-description" role="status">
+              {hostText(account.data.summary)}
+            </p>
+          )}
         {enabled === true && !settingsError && !account?.error && account?.data?.installationNotice && (
           <p className="cwn-settings-notice cwn-settings-hint" role="status">
             {hostText(account.data.installationNotice)}
@@ -1404,7 +1572,10 @@ function CliSettings({
           <div className="cwn-cleanup-release" role="group" aria-label={t('解除暂停')}>
             <div className="cwn-accounts-confirm">
               <span>
-                {t('请先在任务管理器（Windows）或活动监视器（macOS）中确认没有 {cli} 的残留进程，再解除暂停。解除后会重新读取账号和模型。', { cli: CLI_LABELS[cli] })}
+                {t(
+                  '请先在任务管理器（Windows）或活动监视器（macOS）中确认没有 {cli} 的残留进程，再解除暂停。解除后会重新读取账号和模型。',
+                  { cli: CLI_LABELS[cli] },
+                )}
               </span>
               <div className="cwn-login-actions">
                 <Button
@@ -1428,7 +1599,9 @@ function CliSettings({
                 </Button>
               </div>
             </div>
-            <p className="cwn-settings-feedback-slot" role="status">{releaseError}</p>
+            <p className="cwn-settings-feedback-slot" role="status">
+              {releaseError}
+            </p>
           </div>
         )}
         {accountsOpen && enabled && (
@@ -1469,8 +1642,14 @@ function CliSettings({
             contentClassName="cwn-account-dialog-content"
           >
             {chosenAction?.target === 'desktop' ? (
-              <WorkBuddyDesktopWindow api={api} sessionId={sessionId} cli={cli} account={operationAccount}
-                closeControl={accountClose} onClose={closeAccount} />
+              <WorkBuddyDesktopWindow
+                api={api}
+                sessionId={sessionId}
+                cli={cli}
+                account={operationAccount}
+                closeControl={accountClose}
+                onClose={closeAccount}
+              />
             ) : choosingSource ? (
               <section aria-label={t('选择退出账号来源')}>
                 <p>{sources?.length ? t('选择要退出的账号来源') : t('账号来源不可用，请关闭后刷新状态')}</p>

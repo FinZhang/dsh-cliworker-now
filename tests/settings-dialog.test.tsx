@@ -17,10 +17,24 @@ import { MULTI_ACCOUNT_CLIS } from '../src/shared/account-links.ts'
 // Explicit simulation: no CLI, login flow or native portal is started in these tests.
 const terminal = vi.hoisted(() => ({ started: vi.fn(), stopped: vi.fn(), close: vi.fn(async () => true) }))
 vi.mock('../src/client/account-terminal.tsx', () => ({
-  AccountTerminal: ({ cli, action, source, provider, login, replaces, onClose, onFinished, closeControl }: any) => {
+  AccountTerminal: ({
+    cli,
+    action,
+    source,
+    provider,
+    login,
+    replaces,
+    onClose,
+    onFinished,
+    closeControl,
+  }: any) => {
     const target =
       provider || login
-        ? { ...(provider ? { provider } : {}), ...(login ? { login } : {}), ...(replaces ? { replaces } : {}) }
+        ? {
+            ...(provider ? { provider } : {}),
+            ...(login ? { login } : {}),
+            ...(replaces ? { replaces } : {}),
+          }
         : undefined
     useEffect(() => {
       closeControl.current = async () => {
@@ -56,6 +70,13 @@ vi.mock('../src/client/cli-update-page.tsx', () => ({
   CliUpdatePane: (props: any) => {
     updatePane.props = props
     return createElement('div', { 'data-update-pane': true }, '模拟更新 CLI 页面')
+  },
+}))
+const customUpdatePane = vi.hoisted(() => ({ props: undefined as any }))
+vi.mock('../src/client/custom-update-page.tsx', () => ({
+  CustomUpdatePane: (props: any) => {
+    customUpdatePane.props = props
+    return createElement('div', { 'data-custom-update-pane': true }, '模拟插件更新页面')
   },
 }))
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
@@ -134,7 +155,10 @@ function deferred() {
 }
 const remote = (data: unknown) => ({ ok: true, value: JSON.stringify(data) })
 // Minimal stand-in for the Gateway's reconnecting stream; only the 「更新 CLI」 data hook opens one here.
-function simulatedStream(options: { open: (signal: AbortSignal) => AsyncIterable<string>; ended: () => Error }) {
+function simulatedStream(options: {
+  open: (signal: AbortSignal) => AsyncIterable<string>
+  ended: () => Error
+}) {
   const controller = new AbortController()
   return {
     async *[Symbol.asyncIterator]() {
@@ -278,18 +302,32 @@ async function setup(
   }
 }
 function warmMetadata() {
-  return { policy: 1, host: 'SIMULATED-host', project: 'SIMULATED-project',
-    revisions: Object.fromEntries(CLI_IDS.map(id => [id, '0:0'])),
-    catalogReady: Object.fromEntries(CLI_IDS.map(id => [id, true])), preferences: {} as Record<string, any> }
+  return {
+    policy: 1,
+    host: 'SIMULATED-host',
+    project: 'SIMULATED-project',
+    revisions: Object.fromEntries(CLI_IDS.map((id) => [id, '0:0'])),
+    catalogReady: Object.fromEntries(CLI_IDS.map((id) => [id, true])),
+    preferences: {} as Record<string, any>,
+  }
 }
-async function setupWarm(overrides: Record<string, any> = {}, ids: readonly CliId[] = CLI_IDS, initial: CliId = 'codex') {
-  const metadata = warmMetadata(), enabled = Object.fromEntries(CLI_IDS.map(id => [id, ids.includes(id)]))
+async function setupWarm(
+  overrides: Record<string, any> = {},
+  ids: readonly CliId[] = CLI_IDS,
+  initial: CliId = 'codex',
+) {
+  const metadata = warmMetadata(),
+    enabled = Object.fromEntries(CLI_IDS.map((id) => [id, ids.includes(id)]))
   const cliSettings = vi.fn(async () => remote({ enabled, settingsCache: metadata }))
   const setCliEnabled = vi.fn(async (_session, cli: CliId, next: boolean) => {
-    enabled[cli] = next; metadata.revisions[cli] += ':changed'; return remote({ enabled })
+    enabled[cli] = next
+    metadata.revisions[cli] += ':changed'
+    return remote({ enabled })
   })
   const configure = vi.fn(async (_session, raw: string) => {
-    const pref = JSON.parse(raw); metadata.preferences[pref.cli] = pref; return remote(pref)
+    const pref = JSON.parse(raw)
+    metadata.preferences[pref.cli] = pref
+    return remote(pref)
   })
   const t = await setup({ cliSettings, setCliEnabled, configure, ...overrides }, undefined, initial)
   return { ...t, metadata, enabled, settingsRead: cliSettings, savedPreference: configure }
@@ -299,9 +337,12 @@ it('warms every enabled CLI model and effort list once and reuses the receipts o
   const t = await setupWarm()
   expect(t.accountStatus).toHaveBeenCalledTimes(CLI_IDS.length)
   expect(t.catalogForCli).toHaveBeenCalledTimes(CLI_IDS.length)
-  expect(new Set(t.catalogForCli.mock.calls.map(call => call[1])).size).toBe(CLI_IDS.length)
+  expect(new Set(t.catalogForCli.mock.calls.map((call) => call[1])).size).toBe(CLI_IDS.length)
   expect(t.savedPreference).not.toHaveBeenCalled()
-  await t.click('关闭设置'); await t.open(); await t.click(`${CLI_LABELS.qoder} 设置`); await t.click('默认思考强度')
+  await t.click('关闭设置')
+  await t.open()
+  await t.click(`${CLI_LABELS.qoder} 设置`)
+  await t.click('默认思考强度')
   expect(t.button('High')).toBeDefined()
   expect(t.accountStatus).toHaveBeenCalledTimes(CLI_IDS.length)
   expect(t.catalogForCli).toHaveBeenCalledTimes(CLI_IDS.length)
@@ -309,26 +350,41 @@ it('warms every enabled CLI model and effort list once and reuses the receipts o
 })
 
 it('bounds combined account/model warmup to two jobs and promotes a newly selected queued CLI', async () => {
-  const reads = new Map<CliId, ReturnType<typeof deferred>>(), models = new Map<CliId, ReturnType<typeof deferred>>()
-  const accountStatus = vi.fn((_parent, cli: CliId) => { const d = deferred(); reads.set(cli, d); return d.promise })
-  const catalogForCli = vi.fn((_parent, cli: CliId) => { const d = deferred(); models.set(cli, d); return d.promise })
+  const reads = new Map<CliId, ReturnType<typeof deferred>>(),
+    models = new Map<CliId, ReturnType<typeof deferred>>()
+  const accountStatus = vi.fn((_parent, cli: CliId) => {
+    const d = deferred()
+    reads.set(cli, d)
+    return d.promise
+  })
+  const catalogForCli = vi.fn((_parent, cli: CliId) => {
+    const d = deferred()
+    models.set(cli, d)
+    return d.promise
+  })
   const t = await setupWarm({ accountStatus, catalogForCli })
-  expect(accountStatus.mock.calls.map(call => call[1])).toEqual(['codex', 'antigravity'])
+  expect(accountStatus.mock.calls.map((call) => call[1])).toEqual(['codex', 'antigravity'])
   await act(async () => reads.get('codex')!.resolve(status('codex')))
-  expect(catalogForCli.mock.calls.map(call => call[1])).toEqual(['codex'])
+  expect(catalogForCli.mock.calls.map((call) => call[1])).toEqual(['codex'])
   expect(accountStatus).toHaveBeenCalledTimes(2)
   await t.click(`${CLI_LABELS.qoder} 设置`)
   await act(async () => models.get('codex')!.resolve(catalog('codex')))
-  expect(accountStatus.mock.calls.map(call => call[1])).toEqual(['codex', 'antigravity', 'qoder'])
+  expect(accountStatus.mock.calls.map((call) => call[1])).toEqual(['codex', 'antigravity', 'qoder'])
   await t.click('关闭设置')
   expect(accountStatus.mock.calls[1]![2].aborted).toBe(true)
   expect(accountStatus.mock.calls[2]![2].aborted).toBe(true)
-  await act(async () => { for (const [id, d] of reads) d.resolve(status(id)) })
+  await act(async () => {
+    for (const [id, d] of reads) d.resolve(status(id))
+  })
   expect(catalogForCli).toHaveBeenCalledTimes(1)
 })
 
 it('keeps a completed account when closing during model discovery and fills only the cancelled model on reopen', async () => {
-  const first = deferred(), catalogForCli = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(catalog('codex', 'fresh-model'))
+  const first = deferred(),
+    catalogForCli = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(catalog('codex', 'fresh-model'))
   const t = await setupWarm({ catalogForCli }, ['codex'])
   expect(t.accountStatus).toHaveBeenCalledTimes(1)
   await t.click('关闭设置')
@@ -337,29 +393,40 @@ it('keeps a completed account when closing during model discovery and fills only
   await t.open()
   expect(t.accountStatus).toHaveBeenCalledTimes(1)
   expect(catalogForCli).toHaveBeenCalledTimes(2)
-  expect(t.text()).toContain('fresh-model'); expect(t.text()).not.toContain('STALE-model')
+  expect(t.text()).toContain('fresh-model')
+  expect(t.text()).not.toContain('STALE-model')
 })
 
 it('uses a fresh model query for explicit refresh while retaining account evidence and the refreshed display cache', async () => {
   const t = await setupWarm({}, ['codex'])
   await t.click('刷新模型')
-  expect(t.refreshCatalogForCli).toHaveBeenCalledExactlyOnceWith('simulation-parent', 'codex', expect.any(AbortSignal))
+  expect(t.refreshCatalogForCli).toHaveBeenCalledExactlyOnceWith(
+    'simulation-parent',
+    'codex',
+    expect.any(AbortSignal),
+  )
   expect(t.accountStatus).toHaveBeenCalledTimes(1)
-  await t.click('关闭设置'); await t.open()
+  await t.click('关闭设置')
+  await t.open()
   expect(t.catalogForCli).toHaveBeenCalledTimes(1)
   expect(t.refreshCatalogForCli).toHaveBeenCalledTimes(1)
 })
 
 it('waits for a fresh account before forcing its model directory and never reloads other CLIs', async () => {
-  const pending = deferred(), accountStatus = vi.fn(async (_parent, cli: CliId) => status(cli))
+  const pending = deferred(),
+    accountStatus = vi.fn(async (_parent, cli: CliId) => status(cli))
   const t = await setupWarm({ accountStatus }, ['codex', 'qoder'])
   accountStatus.mockReturnValueOnce(pending.promise)
   await t.click('刷新状态')
   expect(t.refreshCatalogForCli).not.toHaveBeenCalled()
   expect(t.button('默认模型').props.disabled).toBe(true)
   await act(async () => pending.resolve(status('codex', { state: 'authenticated' })))
-  expect(t.refreshCatalogForCli).toHaveBeenCalledExactlyOnceWith('simulation-parent', 'codex', expect.any(AbortSignal))
-  expect(accountStatus.mock.calls.filter(call => call[1] === 'qoder')).toHaveLength(1)
+  expect(t.refreshCatalogForCli).toHaveBeenCalledExactlyOnceWith(
+    'simulation-parent',
+    'codex',
+    expect.any(AbortSignal),
+  )
+  expect(accountStatus.mock.calls.filter((call) => call[1] === 'qoder')).toHaveLength(1)
 })
 
 it('keeps a failed refreshed directory unknown across reopen instead of reviving the old cached model', async () => {
@@ -368,7 +435,8 @@ it('keeps a failed refreshed directory unknown across reopen instead of reviving
   await t.click('刷新模型')
   expect(t.text()).toContain('SIMULATED fresh source failure')
   expect(t.button('默认模型').props.disabled).toBe(true)
-  await t.click('关闭设置'); await t.open()
+  await t.click('关闭设置')
+  await t.open()
   expect(t.text()).toContain('SIMULATED fresh source failure')
   expect(t.catalogForCli).toHaveBeenCalledTimes(1)
   expect(t.accountStatus).toHaveBeenCalledTimes(1)
@@ -376,12 +444,16 @@ it('keeps a failed refreshed directory unknown across reopen instead of reviving
 
 it('invalidates only the CLI whose Host source changed and resets all receipts after a Host restart', async () => {
   const t = await setupWarm({}, ['codex', 'qoder'])
-  await t.click('关闭设置'); t.metadata.revisions.qoder = '1:0'; await t.open()
-  expect(t.accountStatus.mock.calls.filter(call => call[1] === 'codex')).toHaveLength(1)
-  expect(t.accountStatus.mock.calls.filter(call => call[1] === 'qoder')).toHaveLength(2)
-  await t.click('关闭设置'); t.metadata.host = 'SIMULATED-new-host'; await t.open()
-  expect(t.accountStatus.mock.calls.filter(call => call[1] === 'codex')).toHaveLength(2)
-  expect(t.accountStatus.mock.calls.filter(call => call[1] === 'qoder')).toHaveLength(3)
+  await t.click('关闭设置')
+  t.metadata.revisions.qoder = '1:0'
+  await t.open()
+  expect(t.accountStatus.mock.calls.filter((call) => call[1] === 'codex')).toHaveLength(1)
+  expect(t.accountStatus.mock.calls.filter((call) => call[1] === 'qoder')).toHaveLength(2)
+  await t.click('关闭设置')
+  t.metadata.host = 'SIMULATED-new-host'
+  await t.open()
+  expect(t.accountStatus.mock.calls.filter((call) => call[1] === 'codex')).toHaveLength(2)
+  expect(t.accountStatus.mock.calls.filter((call) => call[1] === 'qoder')).toHaveLength(3)
 })
 
 it('applies current saved defaults on reopen without querying models or writing a replacement preference', async () => {
@@ -402,7 +474,8 @@ it('preserves a human-saved model-effort pair across navigation and reopen witho
   expect(t.savedPreference).toHaveBeenCalledTimes(1)
   await t.click('Codex 设置')
   expect(visibleText(t.button('默认思考强度'))).toContain('High')
-  await t.click('关闭设置'); await t.open()
+  await t.click('关闭设置')
+  await t.open()
   expect(visibleText(t.button('默认思考强度'))).toContain('High')
   expect(t.savedPreference).toHaveBeenCalledTimes(1)
   expect(t.catalogForCli).toHaveBeenCalledTimes(1)
@@ -410,10 +483,11 @@ it('preserves a human-saved model-effort pair across navigation and reopen witho
 
 it('does not warm disabled CLIs and clears the selected cache when a CLI is disabled', async () => {
   const t = await setupWarm({}, ['codex'])
-  expect(t.accountStatus.mock.calls.map(call => call[1])).toEqual(['codex'])
-  const toggle = t.r.root.findAllByType('button').find(button => button.props.role === 'switch')!
+  expect(t.accountStatus.mock.calls.map((call) => call[1])).toEqual(['codex'])
+  const toggle = t.r.root.findAllByType('button').find((button) => button.props.role === 'switch')!
   await act(async () => toggle.props.onClick())
-  await t.click('关闭设置'); await t.open()
+  await t.click('关闭设置')
+  await t.open()
   expect(t.accountStatus).toHaveBeenCalledTimes(1)
   expect(t.button('默认模型').props.disabled).toBe(true)
 })
@@ -1028,11 +1102,20 @@ it('persists each CLI switch without moving the current navigation row until reo
 })
 it('lists WorkBuddy entries by name only, keeping the experimental notice as the tooltip (simulated)', async () => {
   const t = await setup()
-  const items = t.r.root.findByProps({ 'aria-label': 'CLI 设置导航' }).findAllByType('button')
+  const items = t.r.root
+    .findByProps({ 'aria-label': 'CLI 设置导航' })
+    .findAllByType('button')
     .filter((button) => button.props.className === 'cwn-settings-cli-item')
-  expect(items.filter((button) => button.findAll((node) => node.props.className === 'cwn-settings-nav-note').length)).toEqual([])
+  expect(
+    items.filter(
+      (button) => button.findAll((node) => node.props.className === 'cwn-settings-nav-note').length,
+    ),
+  ).toEqual([])
   const workbuddy = items.filter((button) => button.props['data-experimental'])
-  expect(workbuddy.map((button) => button.props['aria-label'])).toEqual(['WorkBuddy CN 设置', 'WorkBuddy 设置'])
+  expect(workbuddy.map((button) => button.props['aria-label'])).toEqual([
+    'WorkBuddy CN 设置',
+    'WorkBuddy 设置',
+  ])
   for (const button of workbuddy) {
     expect(button.props.title).toBe('试验性：依赖 WorkBuddy 桌面端非公开接口')
     expect(button.findByProps({ className: 'cwn-settings-nav-label' }).children[0]).toMatch(/^WorkBuddy/)
@@ -1164,19 +1247,51 @@ it('shows truthful connection dots and distinguishes CLI availability from verif
 it.each([
   ['authenticated', 'Pi 安装不完整（缺少依赖 @earendil-works/pi-ai），请在「更新 CLI」中重新安装'],
   ['configured', '暂时无法核验 Pi 安装完整性，请稍后重试'],
-] as const)('模拟：Pi connection page keeps %s identity alongside installation diagnostic', async (state, installationNotice) => {
-  const t = await setup({
-    accountStatus: vi.fn(async (_parent, cli: CliId) => status(cli, cli === 'pi' ? {
-      state, summary: 'Simulated saved identity', installationNotice, verification: 'local',
-      logins: [{ id: 'pi:simulated-provider:native.config', providerLabel: 'Simulated retained provider', authMethod: 'api', nativeConfiguration: true }],
-    } : {})),
-  }, undefined, 'pi')
-  const summary = accountSummary(t.r)
-  expect(summary.props['data-account-state']).toBe(state)
-  expect(t.r.root.findAllByProps({ role: 'status' }).some(node => visibleText(node).includes(installationNotice))).toBe(true)
-  expect(visibleText(summary)).toContain(state === 'authenticated' ? 'Simulated retained provider' : 'Simulated saved identity')
-  expect(t.button('Pi 设置').findByProps({ className: 'cwn-connection-dot' }).props['data-state']).not.toBe('failed')
-})
+] as const)(
+  '模拟：Pi connection page keeps %s identity alongside installation diagnostic',
+  async (state, installationNotice) => {
+    const t = await setup(
+      {
+        accountStatus: vi.fn(async (_parent, cli: CliId) =>
+          status(
+            cli,
+            cli === 'pi'
+              ? {
+                  state,
+                  summary: 'Simulated saved identity',
+                  installationNotice,
+                  verification: 'local',
+                  logins: [
+                    {
+                      id: 'pi:simulated-provider:native.config',
+                      providerLabel: 'Simulated retained provider',
+                      authMethod: 'api',
+                      nativeConfiguration: true,
+                    },
+                  ],
+                }
+              : {},
+          ),
+        ),
+      },
+      undefined,
+      'pi',
+    )
+    const summary = accountSummary(t.r)
+    expect(summary.props['data-account-state']).toBe(state)
+    expect(
+      t.r.root
+        .findAllByProps({ role: 'status' })
+        .some((node) => visibleText(node).includes(installationNotice)),
+    ).toBe(true)
+    expect(visibleText(summary)).toContain(
+      state === 'authenticated' ? 'Simulated retained provider' : 'Simulated saved identity',
+    )
+    expect(t.button('Pi 设置').findByProps({ className: 'cwn-connection-dot' }).props['data-state']).not.toBe(
+      'failed',
+    )
+  },
+)
 it.each(['zcode', 'grok', 'omp', 'pi', 'hermes', 'opencode'] as const)(
   'keeps %s configured credentials neutral before and after its model directory loads',
   async (cli) => {
@@ -1513,24 +1628,43 @@ function accountFixture(changes: Partial<AccountStatus>, selected: CliId = 'anti
 
 it('shows the Doubao CLI account state without extra capability or version notes (simulated)', async () => {
   const snapshot = remote({
-    revision: 1, activity: 'idle', queue: [], results: [],
+    revision: 1,
+    activity: 'idle',
+    queue: [],
+    results: [],
     entries: [{ cli: 'doubao', group: 'latest', installed: true, currentVersion: '2.37.2' }],
   })
-  const t = await setup({
-    accountStatus: accountFixture({
-      state: 'unconfigured',
-      summary: '尚未登录或账号不符合要求 · 模拟原生原因',
-      actions: accountActions.filter(action => action.id !== 'manage'),
-    }, 'doubao'),
-    cliUpdateSnapshot: vi.fn(async () => snapshot),
-    watchCliUpdates: vi.fn(async function* (_session: string, signal: AbortSignal) {
-      if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
-    }),
-  }, undefined, 'doubao')
+  const t = await setup(
+    {
+      accountStatus: accountFixture(
+        {
+          state: 'unconfigured',
+          summary: '尚未登录或账号不符合要求 · 模拟原生原因',
+          actions: accountActions.filter((action) => action.id !== 'manage'),
+        },
+        'doubao',
+      ),
+      cliUpdateSnapshot: vi.fn(async () => snapshot),
+      watchCliUpdates: vi.fn(async function* (_session: string, signal: AbortSignal) {
+        if (!signal.aborted)
+          await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+      }),
+    },
+    undefined,
+    'doubao',
+  )
   expect(t.button('豆包 CLI 设置').findByType('img').props.src).toContain('doubao.png')
   expect(visibleText(accountSummary(t.r))).toContain('尚未登录或账号不符合要求 · 模拟原生原因')
   expect(t.text()).toContain('管理账号与模型偏好')
-  for (const text of ['最近检查版本', '版本未知', '云端工具', '不支持规划模式', '原生回读', '询问被拒操作', '仅提供当前模型支持的选项'])
+  for (const text of [
+    '最近检查版本',
+    '版本未知',
+    '云端工具',
+    '不支持规划模式',
+    '原生回读',
+    '询问被拒操作',
+    '仅提供当前模型支持的选项',
+  ])
     expect(t.text()).not.toContain(text)
   expect(t.button('账号终端')).toBeUndefined()
   await t.click('登录 / 切换账号')
@@ -1542,9 +1676,13 @@ it('shows the Doubao CLI account state without extra capability or version notes
 
 it('shows a Doubao installation diagnostic when the CLI is absent (simulated)', async () => {
   const summary = '豆包 CLI 未找到，请安装官方版本或配置 doubaoExecutable'
-  const t = await setup({
-    accountStatus: accountFixture({ installed: false, state: 'unconfigured', summary }, 'doubao'),
-  }, undefined, 'doubao')
+  const t = await setup(
+    {
+      accountStatus: accountFixture({ installed: false, state: 'unconfigured', summary }, 'doubao'),
+    },
+    undefined,
+    'doubao',
+  )
   expect(visibleText(accountSummary(t.r))).toContain('未安装')
   expect(t.text()).toContain(summary)
   expect(t.button('登录 / 切换账号').props.disabled).toBe(true)
@@ -1566,40 +1704,72 @@ it.each([
   ['kimi', '已配置 Kimi API'],
   ['zcode', ''],
   ['zcode', '   '],
-] as const)('preserves the configured %s reason in navigation and account summary: %s', async (cli, summary) => {
-  const t = await setup({ accountStatus: accountFixture({ state: 'configured', summary }, cli) }, undefined, cli)
-  const expected = summary.trim() || '已配置'
-  const nav = t.button(`${CLI_LABELS[cli]} 设置`)
-  expect(nav.findByProps({ role: 'img' }).props['aria-label']).toBe(expected)
-  expect(visibleText(accountSummary(t.r)).trim()).toBe(expected)
-  expect(nav.findByProps({ className: 'cwn-connection-dot' }).props['data-state']).toBe('unverified')
-  expect(accountSummary(t.r).findByProps({ className: 'cwn-account-status-dot' }).props['data-state']).toBe('unverified')
-  expect(accountSummary(t.r).findAllByProps({ className: 'cwn-account-detail' })).toHaveLength(0)
-  expect(terminal.started).not.toHaveBeenCalled()
-  expect(t.configure).not.toHaveBeenCalled()
-})
+] as const)(
+  'preserves the configured %s reason in navigation and account summary: %s',
+  async (cli, summary) => {
+    const t = await setup(
+      { accountStatus: accountFixture({ state: 'configured', summary }, cli) },
+      undefined,
+      cli,
+    )
+    const expected = summary.trim() || '已配置'
+    const nav = t.button(`${CLI_LABELS[cli]} 设置`)
+    expect(nav.findByProps({ role: 'img' }).props['aria-label']).toBe(expected)
+    expect(visibleText(accountSummary(t.r)).trim()).toBe(expected)
+    expect(nav.findByProps({ className: 'cwn-connection-dot' }).props['data-state']).toBe('unverified')
+    expect(accountSummary(t.r).findByProps({ className: 'cwn-account-status-dot' }).props['data-state']).toBe(
+      'unverified',
+    )
+    expect(accountSummary(t.r).findAllByProps({ className: 'cwn-account-detail' })).toHaveLength(0)
+    expect(terminal.started).not.toHaveBeenCalled()
+    expect(t.configure).not.toHaveBeenCalled()
+  },
+)
 
 it('模拟：ZCode 已配置自有 API 时导航与账号摘要显示绿点和原文', async () => {
-  const t = await setup({ accountStatus: accountFixture({ state: 'configured', authMethod: 'api', verification: 'local', summary: '已配置 ZCode API' }, 'zcode') }, undefined, 'zcode')
+  const t = await setup(
+    {
+      accountStatus: accountFixture(
+        { state: 'configured', authMethod: 'api', verification: 'local', summary: '已配置 ZCode API' },
+        'zcode',
+      ),
+    },
+    undefined,
+    'zcode',
+  )
   const nav = t.button(`${CLI_LABELS.zcode} 设置`)
   expect(nav.findByProps({ role: 'img' }).props['aria-label']).toBe('已配置 ZCode API')
   expect(nav.findByProps({ className: 'cwn-connection-dot' }).props['data-state']).toBe('connected')
-  expect(accountSummary(t.r).findByProps({ className: 'cwn-account-status-dot' }).props['data-state']).toBe('connected')
+  expect(accountSummary(t.r).findByProps({ className: 'cwn-account-status-dot' }).props['data-state']).toBe(
+    'connected',
+  )
   expect(visibleText(accountSummary(t.r)).trim()).toContain('已配置 ZCode API')
 })
 
 it.each([
-  { state: 'configured', summary: 'ZCode 账号绑定未确认，请重新登录', label: 'ZCode 账号绑定未确认，请重新登录' },
+  {
+    state: 'configured',
+    summary: 'ZCode 账号绑定未确认，请重新登录',
+    label: 'ZCode 账号绑定未确认，请重新登录',
+  },
   { state: 'configured', authMethod: 'api', summary: '已配置 ZCode API', label: '已配置 ZCode API' },
   { state: 'unconfigured', summary: '尚未配置 ZCode API', label: '未登录' },
 ] as const)('refreshes the ZCode window and settings after synthetic logout: $summary', async (after) => {
   let current: Partial<AccountStatus> = {
-    state: 'authenticated', authMethod: 'oauth', summary: '已登录 ZCode', accountLabel: 'fixture@example.invalid',
+    state: 'authenticated',
+    authMethod: 'oauth',
+    summary: '已登录 ZCode',
+    accountLabel: 'fixture@example.invalid',
   }
-  const t = await setup({
-    accountStatus: vi.fn(async (_parent, cli: CliId) => status(cli, cli === 'zcode'
-      ? { ...current, actions: accountActions } : {})),
-  }, undefined, 'zcode')
+  const t = await setup(
+    {
+      accountStatus: vi.fn(async (_parent, cli: CliId) =>
+        status(cli, cli === 'zcode' ? { ...current, actions: accountActions } : {}),
+      ),
+    },
+    undefined,
+    'zcode',
+  )
   await t.click('账号')
   await t.click('退出')
   expect(t.text()).toContain('BigModel 和 Z.AI 的登录会一起退出。')
@@ -2069,7 +2239,10 @@ it.each([
         state,
         authMethod,
         verification,
-        summary: state === 'configured' ? '已配置 API' : '模拟：Host 账号说明；未进行远程验证；本地凭据不代表登录有效',
+        summary:
+          state === 'configured'
+            ? '已配置 API'
+            : '模拟：Host 账号说明；未进行远程验证；本地凭据不代表登录有效',
       }),
       catalogForCli: vi.fn(async (_parent, cli: CliId) =>
         remote({
@@ -2526,49 +2699,82 @@ it('does not write model defaults on initialization, capability refresh, or CLI 
 
 it('coalesces explicit reselection and never submits unchanged defaults from the form', async () => {
   const t = await setup({
-    catalogForCli: vi.fn(async (_parent, cli: CliId) => remote({ cli,
-      models: [{ id: `${cli}-saved`, label: 'Saved model', efforts: ['low', 'high'] }],
-      preference: { cli, model: `${cli}-saved`, effort: 'high' },
-    })),
+    catalogForCli: vi.fn(async (_parent, cli: CliId) =>
+      remote({
+        cli,
+        models: [{ id: `${cli}-saved`, label: 'Saved model', efforts: ['low', 'high'] }],
+        preference: { cli, model: `${cli}-saved`, effort: 'high' },
+      }),
+    ),
   })
   const preventDefault = vi.fn()
-  await act(async () => t.r.root.findByProps({ className: 'cwn-settings-form' }).props.onSubmit({ preventDefault }))
+  await act(async () =>
+    t.r.root.findByProps({ className: 'cwn-settings-form' }).props.onSubmit({ preventDefault }),
+  )
   expect(preventDefault).toHaveBeenCalledOnce()
   expect(t.configure).not.toHaveBeenCalled()
-  await t.chooseModel('Saved model'); await t.chooseEffort('High')
+  await t.chooseModel('Saved model')
+  await t.chooseEffort('High')
   expect(t.configure).not.toHaveBeenCalled()
   await t.click('智能体设置')
   expect(t.configure).toHaveBeenCalledOnce()
-  expect(JSON.parse(t.configure.mock.calls[0]![1])).toEqual({ cli: 'antigravity', model: 'antigravity-saved', effort: 'high' })
+  expect(JSON.parse(t.configure.mock.calls[0]![1])).toEqual({
+    cli: 'antigravity',
+    model: 'antigravity-saved',
+    effort: 'high',
+  })
 })
 
 it('shows selections immediately and saves only the final supported model-effort pair on departure', async () => {
-  const t = await setup({ catalogForCli: vi.fn(async (_parent, cli: CliId) => remote({ cli, models: [
-    { id: 'source/alpha', label: 'Alpha', efforts: ['low', 'high'] },
-    { id: 'source/beta', label: 'Beta', efforts: ['medium'] },
-  ] })) })
-  await t.chooseEffort('High'); await t.chooseModel('Beta')
+  const t = await setup({
+    catalogForCli: vi.fn(async (_parent, cli: CliId) =>
+      remote({
+        cli,
+        models: [
+          { id: 'source/alpha', label: 'Alpha', efforts: ['low', 'high'] },
+          { id: 'source/beta', label: 'Beta', efforts: ['medium'] },
+        ],
+      }),
+    ),
+  })
+  await t.chooseEffort('High')
+  await t.chooseModel('Beta')
   expect(t.configure).not.toHaveBeenCalled()
   expect(visibleText(t.button('默认模型')).trim()).toBe('Beta')
   expect(visibleText(t.button('默认思考强度')).trim()).toBe('Medium')
   expect(t.text()).not.toContain('正在保存默认设置')
   await t.click('Codex 设置')
   expect(t.configure).toHaveBeenCalledOnce()
-  expect(JSON.parse(t.configure.mock.calls[0]![1])).toEqual({ cli: 'antigravity', model: 'source/beta', effort: 'medium' })
+  expect(JSON.parse(t.configure.mock.calls[0]![1])).toEqual({
+    cli: 'antigravity',
+    model: 'source/beta',
+    effort: 'medium',
+  })
 })
 
 it('does not flush a new on-page draft when an earlier background write completes', async () => {
-  const first = deferred(), latest = deferred()
+  const first = deferred(),
+    latest = deferred()
   const configure = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise)
-  const t = await setup({ configure, catalogForCli: vi.fn(async (_parent, cli: CliId) => remote({ cli, models: [
-    { id: 'source/alpha', label: 'Alpha', efforts: ['low', 'high'] },
-    { id: 'source/beta', label: 'Beta', efforts: ['high', 'medium'] },
-  ] })) })
-  await t.chooseEffort('High'); await t.click('Kimi 设置')
+  const t = await setup({
+    configure,
+    catalogForCli: vi.fn(async (_parent, cli: CliId) =>
+      remote({
+        cli,
+        models: [
+          { id: 'source/alpha', label: 'Alpha', efforts: ['low', 'high'] },
+          { id: 'source/beta', label: 'Beta', efforts: ['high', 'medium'] },
+        ],
+      }),
+    ),
+  })
+  await t.chooseEffort('High')
+  await t.click('Kimi 设置')
   expect(configure).toHaveBeenCalledOnce()
   await t.click('Antigravity 设置')
   expect(t.button('默认模型').props.disabled).toBe(false)
-  await t.chooseModel('Beta'); await t.chooseEffort('Medium')
+  await t.chooseModel('Beta')
+  await t.chooseEffort('Medium')
   expect(configure).toHaveBeenCalledOnce()
   expect(configure.mock.calls[0]![2].aborted).toBe(false)
   await act(async () => first.resolve(remote({})))
@@ -2578,7 +2784,11 @@ it('does not flush a new on-page draft when an earlier background write complete
   expect(t.text()).not.toContain('默认设置已保存')
   await t.click('Kimi 设置')
   expect(configure).toHaveBeenCalledTimes(2)
-  expect(JSON.parse(configure.mock.calls[1]![1])).toEqual({ cli: 'antigravity', model: 'source/beta', effort: 'medium' })
+  expect(JSON.parse(configure.mock.calls[1]![1])).toEqual({
+    cli: 'antigravity',
+    model: 'source/beta',
+    effort: 'medium',
+  })
   await act(async () => latest.resolve(remote({})))
   await t.click('Antigravity 设置')
   expect(t.text()).not.toContain('默认设置已保存')
@@ -2586,28 +2796,44 @@ it('does not flush a new on-page draft when an earlier background write complete
   expect(visibleText(t.button('默认模型')).trim()).toBe('Beta')
 })
 
-it.each(['legacy', 'warm'] as const)('retains a failed %s background selection and retries only on a later departure', async mode => {
-  const configure = vi.fn().mockRejectedValueOnce(new Error('模拟：后台保存失败')).mockResolvedValue(remote({}))
-  const t = mode === 'warm' ? await setupWarm({ configure }, ['antigravity'], 'antigravity') : await setup({ configure })
-  await t.chooseEffort('High')
-  expect(configure).not.toHaveBeenCalled()
-  await t.click('关闭设置')
-  expect(configure).toHaveBeenCalledOnce()
-  await t.open()
-  expect(configure).toHaveBeenCalledOnce()
-  expect(visibleText(t.button('默认思考强度')).trim()).toBe('High')
-  expect(t.text()).toContain('模拟：后台保存失败')
-  expect(t.text()).not.toContain('默认设置已保存')
-  await t.click('智能体设置')
-  expect(configure).toHaveBeenCalledTimes(2)
-  expect(JSON.parse(configure.mock.calls[1]![1])).toEqual({ cli: 'antigravity', model: 'antigravity-fixture', effort: 'high' })
-})
+it.each(['legacy', 'warm'] as const)(
+  'retains a failed %s background selection and retries only on a later departure',
+  async (mode) => {
+    const configure = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('模拟：后台保存失败'))
+      .mockResolvedValue(remote({}))
+    const t =
+      mode === 'warm'
+        ? await setupWarm({ configure }, ['antigravity'], 'antigravity')
+        : await setup({ configure })
+    await t.chooseEffort('High')
+    expect(configure).not.toHaveBeenCalled()
+    await t.click('关闭设置')
+    expect(configure).toHaveBeenCalledOnce()
+    await t.open()
+    expect(configure).toHaveBeenCalledOnce()
+    expect(visibleText(t.button('默认思考强度')).trim()).toBe('High')
+    expect(t.text()).toContain('模拟：后台保存失败')
+    expect(t.text()).not.toContain('默认设置已保存')
+    await t.click('智能体设置')
+    expect(configure).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(configure.mock.calls[1]![1])).toEqual({
+      cli: 'antigravity',
+      model: 'antigravity-fixture',
+      effort: 'high',
+    })
+  },
+)
 
 it.each(['Kimi 设置', '智能体设置', '关闭设置'])(
-  'flushes on %s without waiting for the background write or aborting it', async leave => {
-    const pending = deferred(), configure = vi.fn().mockReturnValue(pending.promise)
+  'flushes on %s without waiting for the background write or aborting it',
+  async (leave) => {
+    const pending = deferred(),
+      configure = vi.fn().mockReturnValue(pending.promise)
     const t = await setup({ configure })
-    await t.chooseEffort('High'); await t.chooseEffort('Low')
+    await t.chooseEffort('High')
+    await t.chooseEffort('Low')
     expect(configure).not.toHaveBeenCalled()
     await t.click(leave)
     expect(configure).toHaveBeenCalledOnce()
@@ -2621,30 +2847,40 @@ it.each(['Kimi 设置', '智能体设置', '关闭设置'])(
   },
 )
 
-it.each(['legacy', 'warm'] as const)('serializes %s writes across rapid close/reopen and preserves the newest draft', async mode => {
-  const first = deferred(), latest = deferred()
-  const configure = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise)
-  const t = mode === 'warm' ? await setupWarm({ configure }, ['antigravity'], 'antigravity') : await setup({ configure })
-  await t.chooseEffort('High'); await t.click('关闭设置')
-  await t.open()
-  expect(visibleText(t.button('默认思考强度')).trim()).toBe('High')
-  expect(configure.mock.calls[0]![2].aborted).toBe(false)
-  await t.chooseEffort('Low'); await t.click('关闭设置')
-  expect(configure).toHaveBeenCalledOnce()
-  await act(async () => first.resolve(remote({})))
-  expect(configure).toHaveBeenCalledTimes(2)
-  expect(JSON.parse(configure.mock.calls[1]![1]).effort).toBe('low')
-  await t.open()
-  expect(visibleText(t.button('默认思考强度')).trim()).toBe('Low')
-  await act(async () => latest.resolve(remote({})))
-  expect(visibleText(t.button('默认思考强度')).trim()).toBe('Low')
-  expect(t.text()).not.toContain('默认设置已保存')
-  expect(t.text()).not.toContain('正在保存默认设置')
-})
+it.each(['legacy', 'warm'] as const)(
+  'serializes %s writes across rapid close/reopen and preserves the newest draft',
+  async (mode) => {
+    const first = deferred(),
+      latest = deferred()
+    const configure = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise)
+    const t =
+      mode === 'warm'
+        ? await setupWarm({ configure }, ['antigravity'], 'antigravity')
+        : await setup({ configure })
+    await t.chooseEffort('High')
+    await t.click('关闭设置')
+    await t.open()
+    expect(visibleText(t.button('默认思考强度')).trim()).toBe('High')
+    expect(configure.mock.calls[0]![2].aborted).toBe(false)
+    await t.chooseEffort('Low')
+    await t.click('关闭设置')
+    expect(configure).toHaveBeenCalledOnce()
+    await act(async () => first.resolve(remote({})))
+    expect(configure).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(configure.mock.calls[1]![1]).effort).toBe('low')
+    await t.open()
+    expect(visibleText(t.button('默认思考强度')).trim()).toBe('Low')
+    await act(async () => latest.resolve(remote({})))
+    expect(visibleText(t.button('默认思考强度')).trim()).toBe('Low')
+    expect(t.text()).not.toContain('默认设置已保存')
+    expect(t.text()).not.toContain('正在保存默认设置')
+  },
+)
 
 it('does not save on same-page navigation and flushes explicit changes on external unmount', async () => {
   const t = await setupWarm({}, ['codex'])
-  await t.chooseEffort('High'); await t.click('Codex 设置')
+  await t.chooseEffort('High')
+  await t.click('Codex 设置')
   expect(t.savedPreference).not.toHaveBeenCalled()
   await act(async () => t.r.unmount())
   expect(t.savedPreference).toHaveBeenCalledOnce()
@@ -2652,9 +2888,11 @@ it('does not save on same-page navigation and flushes explicit changes on extern
 })
 
 it('rechecks missing catalog binding proof without cancelling an already submitted preference', async () => {
-  const first = deferred(), configure = vi.fn().mockReturnValue(first.promise)
+  const first = deferred(),
+    configure = vi.fn().mockReturnValue(first.promise)
   const t = await setupWarm({ configure }, ['codex'])
-  await t.chooseEffort('High'); await t.click('关闭设置')
+  await t.chooseEffort('High')
+  await t.click('关闭设置')
   t.metadata.catalogReady.codex = false
   await t.open()
   expect(configure.mock.calls[0]![2].aborted).toBe(false)
@@ -2666,9 +2904,12 @@ it('rechecks missing catalog binding proof without cancelling an already submitt
 })
 
 it('keeps a new save receipt when an older settings read arrives late, then accepts a later fresh snapshot', async () => {
-  const write = deferred(), read = deferred(), configure = vi.fn().mockReturnValue(write.promise)
+  const write = deferred(),
+    read = deferred(),
+    configure = vi.fn().mockReturnValue(write.promise)
   const t = await setupWarm({ configure }, ['codex'])
-  await t.chooseEffort('High'); await t.click('关闭设置')
+  await t.chooseEffort('High')
+  await t.click('关闭设置')
   const stale = remote({ enabled: t.enabled, settingsCache: structuredClone(t.metadata) })
   t.settingsRead.mockReturnValueOnce(read.promise)
   await t.open()
@@ -2684,16 +2925,23 @@ it('keeps a new save receipt when an older settings read arrives late, then acce
   expect(configure).toHaveBeenCalledOnce()
 })
 
-it.each(['刷新状态', '刷新模型'])('discards an unsubmitted choice on explicit %s instead of saving the old model scope', async refresh => {
-  const t = await setupWarm({}, ['codex'])
-  await t.chooseEffort('High'); await t.click(refresh); await t.click('关闭设置')
-  expect(t.savedPreference).not.toHaveBeenCalled()
-})
+it.each(['刷新状态', '刷新模型'])(
+  'discards an unsubmitted choice on explicit %s instead of saving the old model scope',
+  async (refresh) => {
+    const t = await setupWarm({}, ['codex'])
+    await t.chooseEffort('High')
+    await t.click(refresh)
+    await t.click('关闭设置')
+    expect(t.savedPreference).not.toHaveBeenCalled()
+  },
+)
 
 it('cancels old-source background writes and ignores their late result after a source revision changes', async () => {
-  const first = deferred(), configure = vi.fn().mockReturnValue(first.promise)
+  const first = deferred(),
+    configure = vi.fn().mockReturnValue(first.promise)
   const t = await setupWarm({ configure }, ['codex'])
-  await t.chooseEffort('High'); await t.click('关闭设置')
+  await t.chooseEffort('High')
+  await t.click('关闭设置')
   t.metadata.revisions.codex = 'SIMULATED-new-source'
   await t.open()
   expect(configure.mock.calls[0]![2].aborted).toBe(true)
@@ -2851,7 +3099,10 @@ it('opens CLI Worker settings above agents and saves the shared concurrency limi
     return remote(current)
   })
   const t = await setup({ generalSettings, saveGeneralSettings })
-  const labels = t.r.root.findAllByType('nav')[0]!.findAllByType('button').map((b) => b.props['aria-label'])
+  const labels = t.r.root
+    .findAllByType('nav')[0]!
+    .findAllByType('button')
+    .map((b) => b.props['aria-label'])
   expect(labels.indexOf('CLI Worker 设置')).toBeLessThan(labels.indexOf('智能体设置'))
   expect(generalSettings).not.toHaveBeenCalled()
   await t.click('CLI Worker 设置')
@@ -2859,15 +3110,22 @@ it('opens CLI Worker settings above agents and saves the shared concurrency limi
   expect(t.text()).toContain('最高同时对话数')
   await t.click('最高同时对话数')
   await t.click('4')
-  expect(saveGeneralSettings).toHaveBeenCalledWith('simulation-parent', '{"maxConcurrent":4}', expect.any(AbortSignal))
+  expect(saveGeneralSettings).toHaveBeenCalledWith(
+    'simulation-parent',
+    '{"maxConcurrent":4}',
+    expect.any(AbortSignal),
+  )
   expect(t.text()).not.toContain('同时对话数已保存')
   expect(t.text()).not.toContain('正在保存同时对话数')
 })
 // Simulated Gateway settings only: no task, CLI or model is started.
 it('shows deployment and current time limits as sorted, deduplicated choices and saves both fields', async () => {
   let current = {
-    maxConcurrent: 2, defaultMaxConcurrent: 2,
-    taskTimeLimitMs: 2_700_000, defaultTaskTimeLimitMs: 2_700_000, idleTimeLimitMs: 420_000,
+    maxConcurrent: 2,
+    defaultMaxConcurrent: 2,
+    taskTimeLimitMs: 2_700_000,
+    defaultTaskTimeLimitMs: 2_700_000,
+    idleTimeLimitMs: 420_000,
   }
   const saveGeneralSettings = vi.fn(async (_session, raw: string) => {
     current = { ...current, ...JSON.parse(raw) }
@@ -2881,17 +3139,35 @@ it('shows deployment and current time limits as sorted, deduplicated choices and
   await t.click('总时限')
   const menu = t.r.root.findByProps({ role: 'menu' })
   expect(menu.findAllByType('button').map(visibleText)).toEqual([
-    '30 分钟', '45 分钟（默认）', '1 小时', '2 小时', '4 小时', '8 小时', '不限制（最长 24 小时）',
+    '30 分钟',
+    '45 分钟（默认）',
+    '1 小时',
+    '2 小时',
+    '4 小时',
+    '8 小时',
+    '不限制（最长 24 小时）',
   ])
   await t.click('2 小时')
-  expect(saveGeneralSettings).toHaveBeenLastCalledWith('simulation-parent', '{"taskTimeLimitMs":7200000}', expect.any(AbortSignal))
+  expect(saveGeneralSettings).toHaveBeenLastCalledWith(
+    'simulation-parent',
+    '{"taskTimeLimitMs":7200000}',
+    expect.any(AbortSignal),
+  )
   expect(visibleText(t.button('总时限')).trim()).toBe('2 小时')
   await t.click('空闲时限')
   expect(t.r.root.findByProps({ role: 'menu' }).findAllByType('button').map(visibleText)).toEqual([
-    '不启用', '5 分钟', '7 分钟', '10 分钟', '30 分钟',
+    '不启用',
+    '5 分钟',
+    '7 分钟',
+    '10 分钟',
+    '30 分钟',
   ])
   await t.click('10 分钟')
-  expect(saveGeneralSettings).toHaveBeenLastCalledWith('simulation-parent', '{"idleTimeLimitMs":600000}', expect.any(AbortSignal))
+  expect(saveGeneralSettings).toHaveBeenLastCalledWith(
+    'simulation-parent',
+    '{"idleTimeLimitMs":600000}',
+    expect.any(AbortSignal),
+  )
   expect(visibleText(t.button('空闲时限')).trim()).toBe('10 分钟')
   expect(t.text()).not.toContain('正在保存')
   expect(t.text()).not.toContain('已保存')
@@ -2899,16 +3175,23 @@ it('shows deployment and current time limits as sorted, deduplicated choices and
 })
 
 it('keeps a custom current total limit and labels a seconds-based deployment default', async () => {
-  const t = await setup({ generalSettings: vi.fn(async () => remote({
-    maxConcurrent: 2, defaultMaxConcurrent: 2,
-    taskTimeLimitMs: 1250, defaultTaskTimeLimitMs: 90_000, idleTimeLimitMs: 0,
-  })) })
+  const t = await setup({
+    generalSettings: vi.fn(async () =>
+      remote({
+        maxConcurrent: 2,
+        defaultMaxConcurrent: 2,
+        taskTimeLimitMs: 1250,
+        defaultTaskTimeLimitMs: 90_000,
+        idleTimeLimitMs: 0,
+      }),
+    ),
+  })
   await t.click('CLI Worker 设置')
   expect(visibleText(t.button('总时限')).trim()).toBe('2 秒')
   await t.click('总时限')
-  expect(t.r.root.findByProps({ role: 'menu' }).findAllByType('button').map(visibleText).slice(0, 3)).toEqual([
-    '2 秒', '90 秒（默认）', '30 分钟',
-  ])
+  expect(t.r.root.findByProps({ role: 'menu' }).findAllByType('button').map(visibleText).slice(0, 3)).toEqual(
+    ['2 秒', '90 秒（默认）', '30 分钟'],
+  )
 })
 
 it('shows the older Host time limit defaults without writing settings', async () => {
@@ -2926,42 +3209,67 @@ it('shows the older Host time limit defaults without writing settings', async ()
 it.each([
   ['总时限', '2 小时', '30 分钟（默认）', '正在保存总时限…', '总时限未保存，请重新选择重试'],
   ['空闲时限', '10 分钟', '不启用', '正在保存空闲时限…', '空闲时限未保存，请重新选择重试'],
-])('keeps the previous %s on save failure and allows retrying the same choice', async (label, choice, previous, saving, unsaved) => {
-  const pending = deferred()
-  const original = { maxConcurrent: 2, defaultMaxConcurrent: 2, taskTimeLimitMs: 1_800_000, defaultTaskTimeLimitMs: 1_800_000, idleTimeLimitMs: 0 }
-  const saveGeneralSettings = vi.fn((_session, _raw: string) => pending.promise)
-  const t = await setup({ generalSettings: vi.fn(async () => remote(original)), saveGeneralSettings })
-  await t.click('CLI Worker 设置')
-  await t.click(label)
-  await t.click(choice)
-  expect(t.text()).toContain(saving)
-  expect(t.button(label).props.disabled).toBe(true)
-  // The Host answered without applying the choice.
-  await act(async () => pending.resolve(remote(original)))
-  expect(t.text()).toContain(unsaved)
-  expect(visibleText(t.button(label)).trim()).toBe(previous)
-  expect(t.button(label).props.disabled).toBe(false)
-  saveGeneralSettings.mockImplementation(async (_session, raw: string) => remote({ ...original, ...JSON.parse(raw) }))
-  await t.click(label)
-  await t.click(choice)
-  expect(saveGeneralSettings).toHaveBeenCalledTimes(2)
-  expect(visibleText(t.button(label)).trim()).toBe(choice)
-  expect(t.text()).not.toContain(unsaved)
-})
+])(
+  'keeps the previous %s on save failure and allows retrying the same choice',
+  async (label, choice, previous, saving, unsaved) => {
+    const pending = deferred()
+    const original = {
+      maxConcurrent: 2,
+      defaultMaxConcurrent: 2,
+      taskTimeLimitMs: 1_800_000,
+      defaultTaskTimeLimitMs: 1_800_000,
+      idleTimeLimitMs: 0,
+    }
+    const saveGeneralSettings = vi.fn((_session, _raw: string) => pending.promise)
+    const t = await setup({ generalSettings: vi.fn(async () => remote(original)), saveGeneralSettings })
+    await t.click('CLI Worker 设置')
+    await t.click(label)
+    await t.click(choice)
+    expect(t.text()).toContain(saving)
+    expect(t.button(label).props.disabled).toBe(true)
+    // The Host answered without applying the choice.
+    await act(async () => pending.resolve(remote(original)))
+    expect(t.text()).toContain(unsaved)
+    expect(visibleText(t.button(label)).trim()).toBe(previous)
+    expect(t.button(label).props.disabled).toBe(false)
+    saveGeneralSettings.mockImplementation(async (_session, raw: string) =>
+      remote({ ...original, ...JSON.parse(raw) }),
+    )
+    await t.click(label)
+    await t.click(choice)
+    expect(saveGeneralSettings).toHaveBeenCalledTimes(2)
+    expect(visibleText(t.button(label)).trim()).toBe(choice)
+    expect(t.text()).not.toContain(unsaved)
+  },
+)
 
 it.each([
-  { taskTimeLimitMs: 999 }, { taskTimeLimitMs: 86_400_001 }, { taskTimeLimitMs: 1000.5 },
-  { taskTimeLimitMs: null }, { taskTimeLimitMs: '1800000' },
-  { defaultTaskTimeLimitMs: 0 }, { defaultTaskTimeLimitMs: 86_400_001 }, { defaultTaskTimeLimitMs: 1000.5 },
-  { defaultTaskTimeLimitMs: null }, { defaultTaskTimeLimitMs: '1800000' },
-  { idleTimeLimitMs: -1 }, { idleTimeLimitMs: 59_999 }, { idleTimeLimitMs: 60_000.5 },
-  { idleTimeLimitMs: 86_400_001 }, { idleTimeLimitMs: null }, { idleTimeLimitMs: '0' },
+  { taskTimeLimitMs: 999 },
+  { taskTimeLimitMs: 86_400_001 },
+  { taskTimeLimitMs: 1000.5 },
+  { taskTimeLimitMs: null },
+  { taskTimeLimitMs: '1800000' },
+  { defaultTaskTimeLimitMs: 0 },
+  { defaultTaskTimeLimitMs: 86_400_001 },
+  { defaultTaskTimeLimitMs: 1000.5 },
+  { defaultTaskTimeLimitMs: null },
+  { defaultTaskTimeLimitMs: '1800000' },
+  { idleTimeLimitMs: -1 },
+  { idleTimeLimitMs: 59_999 },
+  { idleTimeLimitMs: 60_000.5 },
+  { idleTimeLimitMs: 86_400_001 },
+  { idleTimeLimitMs: null },
+  { idleTimeLimitMs: '0' },
 ])('rejects invalid Host time limits %j and keeps retry in task scheduling', async (invalid) => {
-  const t = await setup({ generalSettings: vi.fn(async () => remote({ maxConcurrent: 2, defaultMaxConcurrent: 2, ...invalid })) })
+  const t = await setup({
+    generalSettings: vi.fn(async () => remote({ maxConcurrent: 2, defaultMaxConcurrent: 2, ...invalid })),
+  })
   await t.click('CLI Worker 设置')
   expect(t.text()).toContain('收到无效的通用设置，请重试')
   const scheduling = t.r.root.findByProps({ className: 'cwn-settings-section', 'aria-label': '任务调度' })
-  expect(scheduling.findAllByType('button').some(button => button.children.includes('重试读取通用设置'))).toBe(true)
+  expect(
+    scheduling.findAllByType('button').some((button) => button.children.includes('重试读取通用设置')),
+  ).toBe(true)
   expect(t.button('总时限').props.disabled).toBe(true)
   expect(t.button('空闲时限').props.disabled).toBe(true)
 })
@@ -2979,7 +3287,11 @@ it('switches the whole dialog to English as soon as the language is saved', asyn
   expect(visibleText(t.button('界面语言'))).toContain('跟随 DSH')
   await t.click('界面语言')
   await t.click('English')
-  expect(saveGeneralSettings).toHaveBeenCalledWith('simulation-parent', '{"language":"en"}', expect.any(AbortSignal))
+  expect(saveGeneralSettings).toHaveBeenCalledWith(
+    'simulation-parent',
+    '{"language":"en"}',
+    expect.any(AbortSignal),
+  )
   expect(t.text()).not.toContain('Interface language saved')
   expect(t.text()).toContain('Maximum concurrent conversations')
   expect(t.text()).toContain('Parallel writes in the same directory')
@@ -2991,12 +3303,18 @@ it('switches the whole dialog to English as soon as the language is saved', asyn
   expect(t.text()).not.toContain('同目录写任务并行')
   await t.click('Interface language')
   await t.click('中文')
-  expect(saveGeneralSettings).toHaveBeenLastCalledWith('simulation-parent', '{"language":"zh"}', expect.any(AbortSignal))
+  expect(saveGeneralSettings).toHaveBeenLastCalledWith(
+    'simulation-parent',
+    '{"language":"zh"}',
+    expect.any(AbortSignal),
+  )
   expect(t.text()).not.toContain('界面语言已保存')
   expect(t.text()).not.toContain('正在保存界面语言')
 })
 it('rejects an unknown language from the Host and keeps the current interface', async () => {
-  const generalSettings = vi.fn(async () => remote({ maxConcurrent: 2, defaultMaxConcurrent: 2, language: 'fr' }))
+  const generalSettings = vi.fn(async () =>
+    remote({ maxConcurrent: 2, defaultMaxConcurrent: 2, language: 'fr' }),
+  )
   const t = await setup({ generalSettings })
   await t.click('CLI Worker 设置')
   expect(t.text()).toContain('收到无效的通用设置，请重试')
@@ -3036,7 +3354,11 @@ it('shows ask-before-dispatch on for an older Host and saves turning it off with
   expect(t.button('调用前询问模型').props['aria-checked']).toBe(true)
   expect(t.text()).toContain('无有效设定时仍会询问')
   await t.click('调用前询问模型')
-  expect(saveGeneralSettings).toHaveBeenCalledWith('simulation-parent', '{"askBeforeDispatch":false}', expect.any(AbortSignal))
+  expect(saveGeneralSettings).toHaveBeenCalledWith(
+    'simulation-parent',
+    '{"askBeforeDispatch":false}',
+    expect.any(AbortSignal),
+  )
   expect(t.button('调用前询问模型').props['aria-checked']).toBe(false)
   expect(t.text()).not.toContain('已保存')
   expect(t.text()).not.toContain('正在保存调用前询问模型')
@@ -3046,7 +3368,9 @@ it('shows ask-before-dispatch on for an older Host and saves turning it off with
 it('keeps ask-before-dispatch on and shows a short error when saving fails', async () => {
   const saveGeneralSettings = vi.fn().mockResolvedValue({ ok: false, error: { message: '模拟保存失败' } })
   const t = await setup({
-    generalSettings: vi.fn(async () => remote({ maxConcurrent: 2, defaultMaxConcurrent: 2, askBeforeDispatch: true })),
+    generalSettings: vi.fn(async () =>
+      remote({ maxConcurrent: 2, defaultMaxConcurrent: 2, askBeforeDispatch: true }),
+    ),
     saveGeneralSettings,
   })
   await t.click('CLI Worker 设置')
@@ -3056,14 +3380,25 @@ it('keeps ask-before-dispatch on and shows a short error when saving fails', asy
 })
 
 // Account window (simulated statuses): ids are Host handles, never credentials.
-const windowActions = (providers: AccountStatus['actions'][number]['providers']): AccountStatus['actions'] => [
+const windowActions = (
+  providers: AccountStatus['actions'][number]['providers'],
+): AccountStatus['actions'] => [
   { id: 'login', label: '登录设置', description: '模拟登录', providers },
   { id: 'logout', label: '退出登录', description: '模拟退出' },
   { id: 'manage', label: '账号终端', description: '模拟账号终端' },
 ]
-const pickedStatus = (cli: CliId, logins: AccountStatus['logins'], providers: AccountStatus['actions'][number]['providers']) =>
+const pickedStatus = (
+  cli: CliId,
+  logins: AccountStatus['logins'],
+  providers: AccountStatus['actions'][number]['providers'],
+) =>
   vi.fn(async (_parent, id: CliId) =>
-    status(id, id === cli ? { state: 'authenticated', authMethod: 'api', logins, actions: windowActions(providers) } : {}),
+    status(
+      id,
+      id === cli
+        ? { state: 'authenticated', authMethod: 'api', logins, actions: windowActions(providers) }
+        : {},
+    ),
   )
 it('signs out one OpenCode provider only after its own inline confirmation', async () => {
   const t = await setup({
@@ -3081,15 +3416,26 @@ it('signs out one OpenCode provider only after its own inline confirmation', asy
   expect(t.text()).toContain('DeepSeek API 登录')
   expect(t.text()).toContain('OpenRouter API 登录')
   const first = t.r.root.findAllByProps({ className: 'cwn-accounts-card' })[0]!
-  await act(async () => first.findAllByType('button').find((item) => item.children.includes('退出'))!.props.onClick())
+  await act(async () =>
+    first
+      .findAllByType('button')
+      .find((item) => item.children.includes('退出'))!
+      .props.onClick(),
+  )
   expect(terminal.started).not.toHaveBeenCalled()
   await t.click('取消')
   expect(t.button('确认退出')).toBeUndefined()
   await act(async () =>
-    t.r.root.findAllByProps({ className: 'cwn-accounts-card' })[0]!.findAllByType('button').find((item) => item.children.includes('退出'))!.props.onClick(),
+    t.r.root
+      .findAllByProps({ className: 'cwn-accounts-card' })[0]!
+      .findAllByType('button')
+      .find((item) => item.children.includes('退出'))!
+      .props.onClick(),
   )
   await t.click('确认退出')
-  expect(terminal.started).toHaveBeenCalledExactlyOnceWith('opencode', 'logout', { login: 'opencode:deepseek' })
+  expect(terminal.started).toHaveBeenCalledExactlyOnceWith('opencode', 'logout', {
+    login: 'opencode:deepseek',
+  })
 })
 it('warns before replacing a signed-in OpenCode provider and keeps the native picker as an option', async () => {
   const t = await setup({
@@ -3137,13 +3483,24 @@ it('lets the user add another Hermes key or replace a chosen one', async () => {
 it('模拟：a saved other provider re-reads the account and forces the model catalog', async () => {
   // Simulated Host form and save; no CLI configuration is written.
   const providers = [{ id: 'deepseek', label: 'DeepSeek' }]
-  const accountStatus = pickedStatus('pi', [{ providerLabel: 'DeepSeek', authMethod: 'api', id: 'pi:deepseek' }], providers)
+  const accountStatus = pickedStatus(
+    'pi',
+    [{ providerLabel: 'DeepSeek', authMethod: 'api', id: 'pi:deepseek' }],
+    providers,
+  )
   const refreshAccountStatus = vi.fn(async (parent: string, cli: CliId) => accountStatus(parent, cli))
-  const customProviderForm = vi.fn(async () => remote({
-    cli: 'pi', title: '添加其他服务商', nativeFallback: true, token: 'SIMULATED-TOKEN',
-    fields: [{ id: 'apiKey', label: 'API Key', kind: 'secret', required: true }],
-  }))
-  const saveCustomProvider = vi.fn(async () => remote({ ok: true, cli: 'pi', providerId: 'simulated', providerLabel: 'Simulated' }))
+  const customProviderForm = vi.fn(async () =>
+    remote({
+      cli: 'pi',
+      title: '添加其他服务商',
+      nativeFallback: true,
+      token: 'SIMULATED-TOKEN',
+      fields: [{ id: 'apiKey', label: 'API Key', kind: 'secret', required: true }],
+    }),
+  )
+  const saveCustomProvider = vi.fn(async () =>
+    remote({ ok: true, cli: 'pi', providerId: 'simulated', providerLabel: 'Simulated' }),
+  )
   const t = await setup({ accountStatus, refreshAccountStatus, customProviderForm, saveCustomProvider })
   await t.click('Pi 设置')
   await t.click('账号')
@@ -3153,29 +3510,71 @@ it('模拟：a saved other provider re-reads the account and forces the model ca
   const key = t.r.root.findAllByType('input').find((input) => input.props.type === 'password')!
   await act(async () => key.props.onChange({ target: { value: 'sk-SIMULATED' } }))
   const accountReads = refreshAccountStatus.mock.calls.filter((call) => call[1] === 'pi').length
-  const catalogReads = (t.api.cliworker.refreshCatalogForCli as any).mock.calls.filter((call: any[]) => call[1] === 'pi').length
-  await act(async () => t.r.root.findAllByType('form').find((form) => String(form.props.className).includes('cwn-provider-form'))!.props.onSubmit({ preventDefault() {} }))
-  expect(saveCustomProvider).toHaveBeenCalledWith('simulation-parent', 'pi', 'SIMULATED-TOKEN', JSON.stringify({ apiKey: 'sk-SIMULATED' }), expect.any(AbortSignal))
+  const catalogReads = (t.api.cliworker.refreshCatalogForCli as any).mock.calls.filter(
+    (call: any[]) => call[1] === 'pi',
+  ).length
+  await act(async () =>
+    t.r.root
+      .findAllByType('form')
+      .find((form) => String(form.props.className).includes('cwn-provider-form'))!
+      .props.onSubmit({ preventDefault() {} }),
+  )
+  expect(saveCustomProvider).toHaveBeenCalledWith(
+    'simulation-parent',
+    'pi',
+    'SIMULATED-TOKEN',
+    JSON.stringify({ apiKey: 'sk-SIMULATED' }),
+    expect.any(AbortSignal),
+  )
   await vi.waitFor(() => {
-    expect(refreshAccountStatus.mock.calls.filter((call) => call[1] === 'pi').length).toBeGreaterThan(accountReads)
-    expect((t.api.cliworker.refreshCatalogForCli as any).mock.calls.filter((call: any[]) => call[1] === 'pi').length).toBeGreaterThan(catalogReads)
+    expect(refreshAccountStatus.mock.calls.filter((call) => call[1] === 'pi').length).toBeGreaterThan(
+      accountReads,
+    )
+    expect(
+      (t.api.cliworker.refreshCatalogForCli as any).mock.calls.filter((call: any[]) => call[1] === 'pi')
+        .length,
+    ).toBeGreaterThan(catalogReads)
   })
   expect(t.text()).toContain('已添加 Simulated')
   expect(terminal.started).not.toHaveBeenCalled()
 })
 it('模拟：the open account window lists a new login right after its terminal finishes, even while a catalog read is in flight', async () => {
   // Simulated Host reads: the display snapshot still has the old list; only the fresh read has the new login.
-  const providers = [{ id: 'deepseek', label: 'DeepSeek' }, { id: 'zai', label: 'Z.AI' }]
-  const before = [{ providerLabel: 'DeepSeek', authMethod: 'api' as const, id: 'omp:deepseek:plugin.1', source: 'plugin' as const }]
-  const after = [...before, { providerLabel: 'Z.AI', authMethod: 'api' as const, id: 'omp:zai:plugin.2', source: 'plugin' as const }]
+  const providers = [
+    { id: 'deepseek', label: 'DeepSeek' },
+    { id: 'zai', label: 'Z.AI' },
+  ]
+  const before = [
+    {
+      providerLabel: 'DeepSeek',
+      authMethod: 'api' as const,
+      id: 'omp:deepseek:plugin.1',
+      source: 'plugin' as const,
+    },
+  ]
+  const after = [
+    ...before,
+    { providerLabel: 'Z.AI', authMethod: 'api' as const, id: 'omp:zai:plugin.2', source: 'plugin' as const },
+  ]
   let loggedIn = false
   const accountStatus = pickedStatus('omp', before, providers)
   const fresh = pickedStatus('omp', after, providers)
-  const refreshAccountStatus = vi.fn(async (parent: string, cli: CliId) => (loggedIn ? fresh(parent, cli) : accountStatus(parent, cli)))
+  const refreshAccountStatus = vi.fn(async (parent: string, cli: CliId) =>
+    loggedIn ? fresh(parent, cli) : accountStatus(parent, cli),
+  )
   // OMP's model directory read stays in flight (a slow catalog), holding the per-CLI read queue.
   const hang = (_session: string, cli: CliId, signal?: AbortSignal) =>
-    cli === 'omp' ? new Promise<never>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted')))) : Promise.resolve(catalog(cli))
-  const t = await setup({ accountStatus, refreshAccountStatus, catalogForCli: vi.fn(hang), refreshCatalogForCli: vi.fn(hang) })
+    cli === 'omp'
+      ? new Promise<never>((_resolve, reject) =>
+          signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+        )
+      : Promise.resolve(catalog(cli))
+  const t = await setup({
+    accountStatus,
+    refreshAccountStatus,
+    catalogForCli: vi.fn(hang),
+    refreshCatalogForCli: vi.fn(hang),
+  })
   await t.click('OMP 设置')
   await t.click('账号')
   expect(t.r.root.findAllByProps({ className: 'cwn-accounts-card' }).length).toBe(1)
@@ -3191,8 +3590,20 @@ it('模拟：the open account window lists a new login right after its terminal 
 it('names each OMP account of one provider by its email when replacing one', async () => {
   const providers = [{ id: 'openai-codex', label: 'OpenAI', signedIn: true, multi: true }]
   const logins = [
-    { providerLabel: 'OpenAI', authMethod: 'oauth' as const, accountLabel: 'first@example.invalid', id: 'omp:openai-codex:plugin.2', source: 'plugin' as const },
-    { providerLabel: 'OpenAI', authMethod: 'oauth' as const, accountLabel: 'second@example.invalid', id: 'omp:openai-codex:plugin.3', source: 'plugin' as const },
+    {
+      providerLabel: 'OpenAI',
+      authMethod: 'oauth' as const,
+      accountLabel: 'first@example.invalid',
+      id: 'omp:openai-codex:plugin.2',
+      source: 'plugin' as const,
+    },
+    {
+      providerLabel: 'OpenAI',
+      authMethod: 'oauth' as const,
+      accountLabel: 'second@example.invalid',
+      id: 'omp:openai-codex:plugin.3',
+      source: 'plugin' as const,
+    },
   ]
   const t = await setup({ accountStatus: pickedStatus('omp', logins, providers) })
   await t.click('OMP 设置')
@@ -3210,7 +3621,9 @@ it('explains a Codex relay route catalog the way it does a Claude route', async 
   // Simulated relay catalog notice from the Host; no real relay.
   const notice = 'Codex 自定义路由模型；来自 Codex 自带列表，中转是否支持以实际调用为准'
   const relay = vi.fn(async (_session, cli: CliId) =>
-    cli === 'codex' ? remote({ cli, models: [{ id: 'codex-fixture', efforts: ['low'] }], notice }) : catalog(cli),
+    cli === 'codex'
+      ? remote({ cli, models: [{ id: 'codex-fixture', efforts: ['low'] }], notice })
+      : catalog(cli),
   )
   const t = await setup({ catalogForCli: relay, refreshCatalogForCli: relay }, undefined, 'codex')
   await vi.waitFor(() => expect(t.text()).toContain(notice))
@@ -3250,16 +3663,26 @@ it('releases a CLI paused after an unconfirmed cleanup only after the inline con
   const reads = accountStatus.mock.calls.filter((call) => call[1] === 'antigravity').length
   await t.click('解除暂停')
   await t.click('确认解除')
-  expect(recoverCliCleanup).toHaveBeenCalledExactlyOnceWith('simulation-parent', 'antigravity', expect.any(AbortSignal))
+  expect(recoverCliCleanup).toHaveBeenCalledExactlyOnceWith(
+    'simulation-parent',
+    'antigravity',
+    expect.any(AbortSignal),
+  )
   await vi.waitFor(() =>
-    expect(accountStatus.mock.calls.filter((call) => call[1] === 'antigravity').length).toBeGreaterThan(reads),
+    expect(accountStatus.mock.calls.filter((call) => call[1] === 'antigravity').length).toBeGreaterThan(
+      reads,
+    ),
   )
   await vi.waitFor(() => expect(t.text()).not.toContain('解除暂停'))
 })
 
 it('keeps the pause and shows why when the Host refuses to release it', async () => {
   const accountStatus = vi.fn(async (_session, cli: CliId) =>
-    status(cli, { state: 'unavailable', summary: '账号查询未能确认进程已退出，已暂停此 CLI', cleanupBlocked: true }),
+    status(cli, {
+      state: 'unavailable',
+      summary: '账号查询未能确认进程已退出，已暂停此 CLI',
+      cleanupBlocked: true,
+    }),
   )
   const recoverCliCleanup = vi.fn(async () => ({
     ok: false,
@@ -3285,69 +3708,157 @@ it('defaults DSH children visibility on and saves both switch directions in gene
   const label = '在 CLI Worker 窗口显示 DSH 子 Agent'
   expect(t.button(label).props['aria-checked']).toBe(true)
   await t.click(label)
-  expect(saveGeneralSettings).toHaveBeenLastCalledWith('simulation-parent', '{"showDshSubagents":false}', expect.any(AbortSignal))
+  expect(saveGeneralSettings).toHaveBeenLastCalledWith(
+    'simulation-parent',
+    '{"showDshSubagents":false}',
+    expect.any(AbortSignal),
+  )
   expect(t.button(label).props['aria-checked']).toBe(false)
   await t.click(label)
-  expect(saveGeneralSettings).toHaveBeenLastCalledWith('simulation-parent', '{"showDshSubagents":true}', expect.any(AbortSignal))
+  expect(saveGeneralSettings).toHaveBeenLastCalledWith(
+    'simulation-parent',
+    '{"showDshSubagents":true}',
+    expect.any(AbortSignal),
+  )
   expect(t.button(label).props['aria-checked']).toBe(true)
-  expect(t.r.root.findAllByType('nav')[0]!.findAllByType('button').map((button) => button.props['aria-label'])).not.toContain('DSH')
+  expect(
+    t.r.root
+      .findAllByType('nav')[0]!
+      .findAllByType('button')
+      .map((button) => button.props['aria-label']),
+  ).not.toContain('DSH')
 })
 
-it.each(['workbuddycn', 'workbuddy'] as const)('%s shows experimental desktop-only account guidance without login/logout controls (simulated)', async cli => {
-  const t = await setup({ accountStatus: vi.fn(async (_parent, id: CliId) =>
-    status(id, { state: 'authenticated', summary: '已登录（www.workbuddy.cn）', actions: [] })) }, undefined, cli)
-  expect(t.text()).toContain('试验性：依赖 WorkBuddy 桌面端非公开接口')
-  expect(t.text()).toContain('在 WorkBuddy 桌面端管理')
-  expect(visibleText(accountSummary(t.r))).toContain('已登录（www.workbuddy.cn）')
-  expect(t.text()).not.toContain('请打开 WorkBuddy 桌面端登录后重试')
-  const pane = t.r.root.findByProps({ className: 'cwn-settings-pane' })
-  const labels = pane.findAllByType('button').map(button => button.props['aria-label'])
-  expect(labels).not.toContain('登录 / 切换账号')
-  expect(labels).not.toContain('登录账号')
-  expect(labels).not.toContain('退出登录')
-  expect(labels).not.toContain('账号终端')
-  await t.click('高级设置')
-  expect(t.text()).toContain('输入 WorkBuddy 应用目录、自带运行时或内置 CLI 入口的完整路径。')
-  expect(terminal.started).not.toHaveBeenCalled()
-})
+it.each(['workbuddycn', 'workbuddy'] as const)(
+  '%s shows experimental desktop-only account guidance without login/logout controls (simulated)',
+  async (cli) => {
+    const t = await setup(
+      {
+        accountStatus: vi.fn(async (_parent, id: CliId) =>
+          status(id, { state: 'authenticated', summary: '已登录（www.workbuddy.cn）', actions: [] }),
+        ),
+      },
+      undefined,
+      cli,
+    )
+    expect(t.text()).toContain('试验性：依赖 WorkBuddy 桌面端非公开接口')
+    expect(t.text()).toContain('在 WorkBuddy 桌面端管理')
+    expect(visibleText(accountSummary(t.r))).toContain('已登录（www.workbuddy.cn）')
+    expect(t.text()).not.toContain('请打开 WorkBuddy 桌面端登录后重试')
+    const pane = t.r.root.findByProps({ className: 'cwn-settings-pane' })
+    const labels = pane.findAllByType('button').map((button) => button.props['aria-label'])
+    expect(labels).not.toContain('登录 / 切换账号')
+    expect(labels).not.toContain('登录账号')
+    expect(labels).not.toContain('退出登录')
+    expect(labels).not.toContain('账号终端')
+    await t.click('高级设置')
+    expect(t.text()).toContain('输入 WorkBuddy 应用目录、自带运行时或内置 CLI 入口的完整路径。')
+    expect(terminal.started).not.toHaveBeenCalled()
+  },
+)
 
-it.each(['workbuddycn', 'workbuddy'] as const)('%s shows only not-installed in the account row and a short model notice (simulated)', async cli => {
-  const t = await setup({ accountStatus: vi.fn(async (_parent, id: CliId) => status(id, {
-    installed: false, state: 'unconfigured', summary: 'WorkBuddy 暂不可用：not-installed', actions: [],
-  })), catalogForCli: vi.fn(async () => { throw new Error('WorkBuddy 暂不可用：not-installed') }) }, undefined, cli)
-  expect(visibleText(accountSummary(t.r)).trim()).toBe('未安装')
-  const accountRow = t.r.root.findByProps({ className: 'cwn-account-row' })
-  expect(visibleText(accountRow).trim()).toBe('未安装')
-  expect(t.text()).toContain('未检测到 WorkBuddy 桌面端')
-  expect(t.text()).not.toContain('not-installed')
-  expect(t.text()).not.toContain('在 WorkBuddy 桌面端管理')
-})
+it.each(['workbuddycn', 'workbuddy'] as const)(
+  '%s shows only not-installed in the account row and a short model notice (simulated)',
+  async (cli) => {
+    const t = await setup(
+      {
+        accountStatus: vi.fn(async (_parent, id: CliId) =>
+          status(id, {
+            installed: false,
+            state: 'unconfigured',
+            summary: 'WorkBuddy 暂不可用：not-installed',
+            actions: [],
+          }),
+        ),
+        catalogForCli: vi.fn(async () => {
+          throw new Error('WorkBuddy 暂不可用：not-installed')
+        }),
+      },
+      undefined,
+      cli,
+    )
+    expect(visibleText(accountSummary(t.r)).trim()).toBe('未安装')
+    const accountRow = t.r.root.findByProps({ className: 'cwn-account-row' })
+    expect(visibleText(accountRow).trim()).toBe('未安装')
+    expect(t.text()).toContain('未检测到 WorkBuddy 桌面端')
+    expect(t.text()).not.toContain('not-installed')
+    expect(t.text()).not.toContain('在 WorkBuddy 桌面端管理')
+  },
+)
 
 // SIMULATION: unrecognized native availability reasons stay out of model settings.
-it.each(['workbuddycn', 'workbuddy'] as const)('%s shortens other unavailability reasons (simulated)', async cli => {
-  const t = await setup({ catalogForCli: vi.fn(async () => { throw new Error('WorkBuddy 暂不可用：binding-unavailable') }) }, undefined, cli)
-  expect(t.text()).toContain('WorkBuddy 暂不可用')
-  expect(t.text()).not.toContain('binding-unavailable')
-})
+it.each(['workbuddycn', 'workbuddy'] as const)(
+  '%s shortens other unavailability reasons (simulated)',
+  async (cli) => {
+    const t = await setup(
+      {
+        catalogForCli: vi.fn(async () => {
+          throw new Error('WorkBuddy 暂不可用：binding-unavailable')
+        }),
+      },
+      undefined,
+      cli,
+    )
+    expect(t.text()).toContain('WorkBuddy 暂不可用')
+    expect(t.text()).not.toContain('binding-unavailable')
+  },
+)
 
-it.each(['workbuddycn', 'workbuddy'] as const)('%s offers the declared desktop action and never an account terminal (simulated)', async cli => {
-  const accountDesktopStart = vi.fn(async () => ({ ok: false, error: { message: 'SIMULATED unavailable' } }))
-  const t = await setup({ accountStatus: vi.fn(async (_parent, id: CliId) => status(id, {
-    state: 'authenticated', summary: `已登录（www.workbuddy.${cli === 'workbuddycn' ? 'cn' : 'ai'}）`,
-    actions: [{ id: 'manage', target: 'desktop', label: '在桌面端管理', description: '登录、退出或切换请在桌面端完成。' }],
-  })), accountDesktopStart, accountDesktopRespond: vi.fn(), accountDesktopWatch: vi.fn(), accountDesktopStop: vi.fn() }, undefined, cli)
-  expect(t.button('在桌面端管理').props.disabled).toBe(false)
-  await t.click('在桌面端管理')
-  expect(accountDesktopStart).toHaveBeenCalledWith('simulation-parent', cli, expect.any(AbortSignal))
-  expect(terminal.started).not.toHaveBeenCalled()
-  expect(t.text()).not.toContain('显示原生终端')
-})
+it.each(['workbuddycn', 'workbuddy'] as const)(
+  '%s offers the declared desktop action and never an account terminal (simulated)',
+  async (cli) => {
+    const accountDesktopStart = vi.fn(async () => ({
+      ok: false,
+      error: { message: 'SIMULATED unavailable' },
+    }))
+    const t = await setup(
+      {
+        accountStatus: vi.fn(async (_parent, id: CliId) =>
+          status(id, {
+            state: 'authenticated',
+            summary: `已登录（www.workbuddy.${cli === 'workbuddycn' ? 'cn' : 'ai'}）`,
+            actions: [
+              {
+                id: 'manage',
+                target: 'desktop',
+                label: '在桌面端管理',
+                description: '登录、退出或切换请在桌面端完成。',
+              },
+            ],
+          }),
+        ),
+        accountDesktopStart,
+        accountDesktopRespond: vi.fn(),
+        accountDesktopWatch: vi.fn(),
+        accountDesktopStop: vi.fn(),
+      },
+      undefined,
+      cli,
+    )
+    expect(t.button('在桌面端管理').props.disabled).toBe(false)
+    await t.click('在桌面端管理')
+    expect(accountDesktopStart).toHaveBeenCalledWith('simulation-parent', cli, expect.any(AbortSignal))
+    expect(terminal.started).not.toHaveBeenCalled()
+    expect(t.text()).not.toContain('显示原生终端')
+  },
+)
 
 it('missing desktop capability on an older Host keeps manual guidance and sends no RPC (simulated)', async () => {
   const accountDesktopStart = vi.fn()
-  const t = await setup({ accountDesktopStart, accountStatus: vi.fn(async (_parent, cli: CliId) => status(cli, {
-    state: 'authenticated', summary: '已登录（www.workbuddy.cn）', actions: [],
-  })) }, undefined, 'workbuddycn')
+  const t = await setup(
+    {
+      accountDesktopStart,
+      accountStatus: vi.fn(async (_parent, cli: CliId) =>
+        status(cli, {
+          state: 'authenticated',
+          summary: '已登录（www.workbuddy.cn）',
+          actions: [],
+        }),
+      ),
+    },
+    undefined,
+    'workbuddycn',
+  )
   expect(t.button('在桌面端管理')).toBeUndefined()
   expect(t.text()).toContain('在 WorkBuddy 桌面端管理')
   expect(accountDesktopStart).not.toHaveBeenCalled()
@@ -3402,6 +3913,16 @@ it('keeps the update navigation plain on a Host without the update methods (simu
   expect(updatePane.props.data.supported).toBe(false)
 })
 
+it('opens the plugin update page from the navigation (simulated)', async () => {
+  const t = await setup()
+  const nav = t.r.root.findAllByType('nav')[0]!
+  expect(nav.findAllByType('button').map((b) => b.props['aria-label'])).toContain('插件更新')
+  await t.click('插件更新')
+  expect(t.button('插件更新').props['aria-pressed']).toBe(true)
+  expect(customUpdatePane.props.sessionId).toBe('simulation-parent')
+  expect(t.text()).toContain('模拟插件更新页面')
+})
+
 // SIMULATION: general settings only; no background probe is started here.
 it('defaults the background CLI check on, including for an older Host, and saves both directions', async () => {
   let current: Record<string, unknown> = { maxConcurrent: 2, defaultMaxConcurrent: 2 }
@@ -3414,10 +3935,18 @@ it('defaults the background CLI check on, including for an older Host, and saves
   const label = '启动后在后台检查 CLI'
   expect(t.button(label).props['aria-checked']).toBe(true)
   await t.click(label)
-  expect(saveGeneralSettings).toHaveBeenLastCalledWith('simulation-parent', '{"backgroundCliCheck":false}', expect.any(AbortSignal))
+  expect(saveGeneralSettings).toHaveBeenLastCalledWith(
+    'simulation-parent',
+    '{"backgroundCliCheck":false}',
+    expect.any(AbortSignal),
+  )
   expect(t.button(label).props['aria-checked']).toBe(false)
   await t.click(label)
-  expect(saveGeneralSettings).toHaveBeenLastCalledWith('simulation-parent', '{"backgroundCliCheck":true}', expect.any(AbortSignal))
+  expect(saveGeneralSettings).toHaveBeenLastCalledWith(
+    'simulation-parent',
+    '{"backgroundCliCheck":true}',
+    expect.any(AbortSignal),
+  )
   expect(t.button(label).props['aria-checked']).toBe(true)
 })
 
@@ -3432,17 +3961,18 @@ it('reports an older Host that ignores the background CLI check instead of showi
 })
 
 describe('account status from the Host background cache (simulated)', () => {
-  const withCache = (cli: CliId, stale = false) => remote({
-    ...JSON.parse(status(cli, { state: 'authenticated', summary: `${cli} 模拟缓存状态` }).value),
-    cache: { checkedAt: 1, stale, displayOnly: true },
-  })
+  const withCache = (cli: CliId, stale = false) =>
+    remote({
+      ...JSON.parse(status(cli, { state: 'authenticated', summary: `${cli} 模拟缓存状态` }).value),
+      cache: { checkedAt: 1, stale, displayOnly: true },
+    })
   const login = [{ id: 'login', label: '登录 / 切换账号', description: '模拟' }]
 
   it('shows the cached summary, then reads the open page fresh so its login button comes back', async () => {
     const accountStatus = vi.fn(async (_parent, cli: CliId) => withCache(cli))
     const refreshAccountStatus = vi.fn(async (_parent, cli: CliId) => status(cli, { actions: login }))
     const t = await setup({ accountStatus, refreshAccountStatus })
-    expect(refreshAccountStatus.mock.calls.map(call => call[1])).toEqual(['antigravity'])
+    expect(refreshAccountStatus.mock.calls.map((call) => call[1])).toEqual(['antigravity'])
     expect(t.button('登录 / 切换账号')).toBeDefined()
   })
 
@@ -3450,7 +3980,9 @@ describe('account status from the Host background cache (simulated)', () => {
     const accountStatus = vi.fn(async (_parent, cli: CliId) => withCache(cli, cli === 'qoder'))
     const refreshAccountStatus = vi.fn(async (_parent, cli: CliId) => status(cli, { actions: login }))
     await setup({ accountStatus, refreshAccountStatus })
-    expect(new Set(refreshAccountStatus.mock.calls.map(call => call[1]))).toEqual(new Set(['antigravity', 'qoder']))
+    expect(new Set(refreshAccountStatus.mock.calls.map((call) => call[1]))).toEqual(
+      new Set(['antigravity', 'qoder']),
+    )
   })
 
   it('reads fresh when the user opens a CLI whose status came from the cache', async () => {
@@ -3458,7 +3990,7 @@ describe('account status from the Host background cache (simulated)', () => {
     const refreshAccountStatus = vi.fn(async (_parent, cli: CliId) => status(cli, { actions: login }))
     const t = await setup({ accountStatus, refreshAccountStatus })
     await t.click(`${CLI_LABELS.qoder} 设置`)
-    expect(refreshAccountStatus.mock.calls.map(call => call[1])).toEqual(['antigravity', 'qoder'])
+    expect(refreshAccountStatus.mock.calls.map((call) => call[1])).toEqual(['antigravity', 'qoder'])
     expect(t.button('登录 / 切换账号')).toBeDefined()
   })
 
@@ -3466,14 +3998,18 @@ describe('account status from the Host background cache (simulated)', () => {
     const accountStatus = vi.fn(async (_parent, cli: CliId) => withCache(cli))
     const refreshAccountStatus = vi.fn(async (_parent, cli: CliId) => status(cli, { actions: login }))
     const slow = deferred()
-    const catalogForCli = vi.fn((_parent, cli: CliId) => cli === 'qoder' ? slow.promise.then(() => catalog(cli)) : Promise.resolve(catalog(cli)))
+    const catalogForCli = vi.fn((_parent, cli: CliId) =>
+      cli === 'qoder' ? slow.promise.then(() => catalog(cli)) : Promise.resolve(catalog(cli)),
+    )
     const t = await setupWarm({ accountStatus, refreshAccountStatus, catalogForCli }, ['codex', 'qoder'])
-    expect(refreshAccountStatus.mock.calls.map(call => call[1])).toEqual(['codex'])
+    expect(refreshAccountStatus.mock.calls.map((call) => call[1])).toEqual(['codex'])
     await t.click(`${CLI_LABELS.qoder} 设置`)
-    expect(refreshAccountStatus.mock.calls.map(call => call[1])).toEqual(['codex'])
+    expect(refreshAccountStatus.mock.calls.map((call) => call[1])).toEqual(['codex'])
     await act(async () => slow.resolve(undefined))
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-    expect(refreshAccountStatus.mock.calls.map(call => call[1])).toEqual(['codex', 'qoder'])
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(refreshAccountStatus.mock.calls.map((call) => call[1])).toEqual(['codex', 'qoder'])
     expect(t.button('登录 / 切换账号')).toBeDefined()
   })
 
@@ -3483,25 +4019,36 @@ describe('account status from the Host background cache (simulated)', () => {
     const t = await setup({ accountStatus, refreshAccountStatus })
     expect(refreshAccountStatus).not.toHaveBeenCalled()
     await t.click('刷新状态')
-    expect(refreshAccountStatus.mock.calls.map(call => call[1])).toEqual(['antigravity'])
-    expect(accountStatus.mock.calls.filter(call => call[1] === 'antigravity')).toHaveLength(1)
+    expect(refreshAccountStatus.mock.calls.map((call) => call[1])).toEqual(['antigravity'])
+    expect(accountStatus.mock.calls.filter((call) => call[1] === 'antigravity')).toHaveLength(1)
   })
 
   it('keeps working on an older Host without refreshAccountStatus', async () => {
     const accountStatus = vi.fn(async (_parent, cli: CliId) => status(cli, { actions: login }))
     const t = await setup({ accountStatus })
     await t.click('刷新状态')
-    expect(accountStatus.mock.calls.filter(call => call[1] === 'antigravity')).toHaveLength(2)
+    expect(accountStatus.mock.calls.filter((call) => call[1] === 'antigravity')).toHaveLength(2)
     expect(t.button('登录 / 切换账号')).toBeDefined()
   })
 })
 
 describe('settings connection snapshots from the Host (simulated)', () => {
-  const receipt = (checkedAt = Date.now(), revision = 0, stale = false) =>
-    ({ checkedAt, stale, revision, displayOnly: true })
+  const receipt = (checkedAt = Date.now(), revision = 0, stale = false) => ({
+    checkedAt,
+    stale,
+    revision,
+    displayOnly: true,
+  })
   const signedIn = (cli: CliId, checkedAt?: number, revision = 0) => ({
     loading: false,
-    value: { cli, installed: true, state: 'authenticated', summary: '模拟：已登录', verification: 'cli', actions: [] },
+    value: {
+      cli,
+      installed: true,
+      state: 'authenticated',
+      summary: '模拟：已登录',
+      verification: 'cli',
+      actions: [],
+    },
     cache: receipt(checkedAt, revision),
   })
   const listed = (cli: CliId, model: string, checkedAt?: number, revision = 0) => ({
@@ -3509,45 +4056,82 @@ describe('settings connection snapshots from the Host (simulated)', () => {
     value: { cli, models: [{ id: model, efforts: ['low', 'high'] }], notice: '' },
     cache: receipt(checkedAt, revision),
   })
-  const row = (cli: CliId, account: unknown, catalog: unknown, revision = 0) =>
-    ({ cli, revision, account, catalog })
+  const row = (cli: CliId, account: unknown, catalog: unknown, revision = 0) => ({
+    cli,
+    revision,
+    account,
+    catalog,
+  })
   const snapshot = (sequence: number, entries: unknown[]) => ({ sequence, entries })
   // Simulated watch: yields only what a test pushes, ends on abort.
   function channel() {
-    const queue: string[] = [], signals: AbortSignal[] = []
+    const queue: string[] = [],
+      signals: AbortSignal[] = []
     let wake: (() => void) | undefined
     return {
       signals,
-      push(value: unknown) { queue.push(JSON.stringify(value)); wake?.() },
+      push(value: unknown) {
+        queue.push(JSON.stringify(value))
+        wake?.()
+      },
       async *open(signal: AbortSignal) {
         signals.push(signal)
         while (!signal.aborted) {
-          if (queue.length) { yield queue.shift()!; continue }
-          await new Promise<void>((resolve) => { wake = resolve; signal.addEventListener('abort', () => resolve(), { once: true }) })
+          if (queue.length) {
+            yield queue.shift()!
+            continue
+          }
+          await new Promise<void>((resolve) => {
+            wake = resolve
+            signal.addEventListener('abort', () => resolve(), { once: true })
+          })
         }
       },
     }
   }
-  const settle = (ms = 0) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) })
-  async function setupLive(entries: any[], overrides: Record<string, any> = {}, ids: readonly CliId[] = ['codex', 'qoder'],
-    preferenceScope?: string) {
+  const settle = (ms = 0) =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, ms))
+    })
+  async function setupLive(
+    entries: any[],
+    overrides: Record<string, any> = {},
+    ids: readonly CliId[] = ['codex', 'qoder'],
+    preferenceScope?: string,
+  ) {
     const watch = channel()
-    const metadata = { ...warmMetadata(), ...(preferenceScope ? { project: preferenceScope } : {}), connections: snapshot(1, entries) }
+    const metadata = {
+      ...warmMetadata(),
+      ...(preferenceScope ? { project: preferenceScope } : {}),
+      connections: snapshot(1, entries),
+    }
     const enabled = Object.fromEntries(CLI_IDS.map((id) => [id, ids.includes(id)]))
     const cliSettings = vi.fn(async () => remote({ enabled, settingsCache: metadata }))
     const watchSettingsConnections = vi.fn((_parent, signal: AbortSignal) => watch.open(signal))
     // The Host answers at once and marks the reads it starts as loading.
     const settingsConnectionStatus = vi.fn(async (_parent, cli: CliId) =>
-      remote(entries.find((entry) => entry.cli === cli) ?? row(cli, { loading: true }, { loading: true })))
+      remote(entries.find((entry) => entry.cli === cli) ?? row(cli, { loading: true }, { loading: true })),
+    )
     const refreshAccountStatus = vi.fn(async (_parent, cli: CliId) =>
-      status(cli, { state: 'authenticated', verification: 'cli', actions: accountActions, cache: receipt() } as any))
-    const t = await setup({ cliSettings, watchSettingsConnections, settingsConnectionStatus, refreshAccountStatus, ...overrides },
-      undefined, ids[0])
+      status(cli, {
+        state: 'authenticated',
+        verification: 'cli',
+        actions: accountActions,
+        cache: receipt(),
+      } as any),
+    )
+    const t = await setup(
+      { cliSettings, watchSettingsConnections, settingsConnectionStatus, refreshAccountStatus, ...overrides },
+      undefined,
+      ids[0],
+    )
     await settle()
     return { ...t, watch, watchSettingsConnections, settingsConnectionStatus, refreshAccountStatus }
   }
   const dot = (t: { button: (label: string) => any }, cli: CliId) =>
-    t.button(`${CLI_LABELS[cli]} 设置`).findAllByProps({ className: 'cwn-connection-dot' })[0]?.props['data-state'] ?? 'spinner'
+    t.button(`${CLI_LABELS[cli]} 设置`).findAllByProps({ className: 'cwn-connection-dot' })[0]?.props[
+      'data-state'
+    ] ?? 'spinner'
 
   it('shows the first screen from the snapshot without per-CLI reads, one watch and one status call', async () => {
     const t = await setupLive([
@@ -3570,12 +4154,15 @@ describe('settings connection snapshots from the Host (simulated)', () => {
   })
 
   it('shows why a signed-in CLI has no model list instead of a spinner or an empty section', async () => {
-    const reason = 'Qoder 返回的 16 个模型在当前账号下均为停用状态，暂无可选模型；请在 Qoder 中确认账号额度或套餐后刷新'
+    const reason =
+      'Qoder 返回的 16 个模型在当前账号下均为停用状态，暂无可选模型；请在 Qoder 中确认账号额度或套餐后刷新'
     // Simulated Host: the account is verified, its catalog read is still running.
     const t = await setupLive([row('qoder', signedIn('qoder'), { loading: true })], {}, ['qoder'])
     expect(dot(t, 'qoder')).toBe('connected')
     expect(t.text()).not.toContain(reason)
-    await act(async () => t.watch.push(snapshot(2, [row('qoder', signedIn('qoder'), { loading: false, error: reason })])))
+    await act(async () =>
+      t.watch.push(snapshot(2, [row('qoder', signedIn('qoder'), { loading: false, error: reason })])),
+    )
     await settle()
     expect(t.text()).toContain(reason)
     expect(dot(t, 'qoder')).toBe('connected')
@@ -3587,8 +4174,12 @@ describe('settings connection snapshots from the Host (simulated)', () => {
   })
 
   it('drops older snapshots and clears a CLI whose revision changed', async () => {
-    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-old-model'))], {}, ['codex'])
-    await act(async () => t.watch.push(snapshot(0, [row('codex', signedIn('codex'), listed('codex', 'codex-older-model'))])))
+    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-old-model'))], {}, [
+      'codex',
+    ])
+    await act(async () =>
+      t.watch.push(snapshot(0, [row('codex', signedIn('codex'), listed('codex', 'codex-older-model'))])),
+    )
     await settle()
     expect(t.text()).toContain('codex-old-model')
     expect(t.text()).not.toContain('codex-older-model')
@@ -3597,7 +4188,13 @@ describe('settings connection snapshots from the Host (simulated)', () => {
     await settle()
     expect(t.text()).not.toContain('codex-old-model')
     expect(dot(t, 'codex')).toBe('spinner')
-    await act(async () => t.watch.push(snapshot(3, [row('codex', signedIn('codex', undefined, 1), listed('codex', 'codex-new-model', undefined, 1), 1)])))
+    await act(async () =>
+      t.watch.push(
+        snapshot(3, [
+          row('codex', signedIn('codex', undefined, 1), listed('codex', 'codex-new-model', undefined, 1), 1),
+        ]),
+      ),
+    )
     await settle()
     expect(t.text()).toContain('codex-new-model')
     expect(dot(t, 'codex')).toBe('connected')
@@ -3621,7 +4218,9 @@ describe('settings connection snapshots from the Host (simulated)', () => {
   })
 
   it('reads the account fresh right before a login and never uses snapshot handles', async () => {
-    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-model'))], {}, ['codex'])
+    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-model'))], {}, [
+      'codex',
+    ])
     expect(t.button('登录 / 切换账号').props.disabled).toBeFalsy()
     await t.click('登录 / 切换账号')
     expect(t.refreshAccountStatus.mock.calls.map((call) => call[1])).toEqual(['codex'])
@@ -3632,48 +4231,91 @@ describe('settings connection snapshots from the Host (simulated)', () => {
     expect(t.refreshCatalogForCli.mock.calls.map((call) => call[1])).toEqual(['codex'])
   })
 
-  it.each(['codex', 'codebuddy'] as const)('模拟：%s 使用真实 Host 缓存刷新与订阅后打开账号操作', async cli => {
-    const root = mkdtempSync(join(tmpdir(), 'settings-dialog-simulated-')), cache = new SettingsConnectionCache(), control = new AbortController()
-    const account = { cli, installed: true, state: 'unconfigured' as const, summary: '模拟未登录', actions: accountActions }
-    const read = vi.fn(async () => account)
-    const host = hostServiceFixture({
-      connections: cache, disposed: control, options: { stateDirectory: root },
-      // 模拟：主对话没有工作目录，设置页连接状态与项目无关。
-      parent: async () => ({ session: { header: {} } }),
-      runtime: { assertCliEnabled() {}, catalogCleanupMessage() {}, storage: {
-        cliSettings: () => ({ enabled: Object.fromEntries(CLI_IDS.map(id => [id, id === cli])) }), preference() {},
-      } }, accounts: { status: read },
-    }) as CliWorkerService
-    await cache.read(cli, 'account', control.signal, async () => account)
-    await cache.read(cli, 'catalog', control.signal, async () => ({ catalog: { cli, models: [], notice: '模拟' }, binding: 'simulated' }))
-    const wrap = (method: 'cliSettings' | 'settingsConnectionStatus' | 'refreshAccountStatus' | 'accountStatus') =>
-      vi.fn(async (...args: any[]) => ({ ok: true, value: await (host[method] as any)(...args) }))
-    try {
-      const refreshAccountStatus = wrap('refreshAccountStatus')
-      const t = await setup({ cliSettings: wrap('cliSettings'), settingsConnectionStatus: wrap('settingsConnectionStatus'),
-        refreshAccountStatus, accountStatus: wrap('accountStatus'),
-        watchSettingsConnections: (parent: string, signal: AbortSignal) => host.watchSettingsConnections(parent, signal),
-      }, undefined, cli)
-      await settle()
-      expect(read).not.toHaveBeenCalled()
-      await t.click(cli === 'codebuddy' ? '登录账号' : '登录 / 切换账号')
-      expect(refreshAccountStatus).toHaveBeenCalledTimes(1)
-      expect(read).toHaveBeenCalledTimes(1)
-      expect(terminal.started).toHaveBeenCalledWith(cli, 'login')
-    } finally { control.abort(); await cache.close(); rmSync(root, { recursive: true, force: true }) }
-  })
+  it.each(['codex', 'codebuddy'] as const)(
+    '模拟：%s 使用真实 Host 缓存刷新与订阅后打开账号操作',
+    async (cli) => {
+      const root = mkdtempSync(join(tmpdir(), 'settings-dialog-simulated-')),
+        cache = new SettingsConnectionCache(),
+        control = new AbortController()
+      const account = {
+        cli,
+        installed: true,
+        state: 'unconfigured' as const,
+        summary: '模拟未登录',
+        actions: accountActions,
+      }
+      const read = vi.fn(async () => account)
+      const host = hostServiceFixture({
+        connections: cache,
+        disposed: control,
+        options: { stateDirectory: root },
+        // 模拟：主对话没有工作目录，设置页连接状态与项目无关。
+        parent: async () => ({ session: { header: {} } }),
+        runtime: {
+          assertCliEnabled() {},
+          catalogCleanupMessage() {},
+          storage: {
+            cliSettings: () => ({ enabled: Object.fromEntries(CLI_IDS.map((id) => [id, id === cli])) }),
+            preference() {},
+          },
+        },
+        accounts: { status: read },
+      }) as CliWorkerService
+      await cache.read(cli, 'account', control.signal, async () => account)
+      await cache.read(cli, 'catalog', control.signal, async () => ({
+        catalog: { cli, models: [], notice: '模拟' },
+        binding: 'simulated',
+      }))
+      const wrap = (
+        method: 'cliSettings' | 'settingsConnectionStatus' | 'refreshAccountStatus' | 'accountStatus',
+      ) => vi.fn(async (...args: any[]) => ({ ok: true, value: await (host[method] as any)(...args) }))
+      try {
+        const refreshAccountStatus = wrap('refreshAccountStatus')
+        const t = await setup(
+          {
+            cliSettings: wrap('cliSettings'),
+            settingsConnectionStatus: wrap('settingsConnectionStatus'),
+            refreshAccountStatus,
+            accountStatus: wrap('accountStatus'),
+            watchSettingsConnections: (parent: string, signal: AbortSignal) =>
+              host.watchSettingsConnections(parent, signal),
+          },
+          undefined,
+          cli,
+        )
+        await settle()
+        expect(read).not.toHaveBeenCalled()
+        await t.click(cli === 'codebuddy' ? '登录账号' : '登录 / 切换账号')
+        expect(refreshAccountStatus).toHaveBeenCalledTimes(1)
+        expect(read).toHaveBeenCalledTimes(1)
+        expect(terminal.started).toHaveBeenCalledWith(cli, 'login')
+      } finally {
+        control.abort()
+        await cache.close()
+        rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('does not open an action the fresh read no longer offers', async () => {
-    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-model'))], {
-      refreshAccountStatus: vi.fn(async (_parent, cli: CliId) => status(cli, { state: 'authenticated', verification: 'cli', actions: [] })),
-    }, ['codex'])
+    const t = await setupLive(
+      [row('codex', signedIn('codex'), listed('codex', 'codex-model'))],
+      {
+        refreshAccountStatus: vi.fn(async (_parent, cli: CliId) =>
+          status(cli, { state: 'authenticated', verification: 'cli', actions: [] }),
+        ),
+      },
+      ['codex'],
+    )
     await t.click('账号终端')
     expect(terminal.started).not.toHaveBeenCalled()
     expect(t.button('账号终端').props.disabled).toBe(true)
   })
 
   it('refreshes the account fresh and then forces the catalog on the manual refresh', async () => {
-    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-model'))], {}, ['codex'])
+    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-model'))], {}, [
+      'codex',
+    ])
     await t.click('刷新状态')
     await settle()
     expect(t.refreshAccountStatus.mock.calls.map((call) => call[1])).toEqual(['codex'])
@@ -3682,7 +4324,9 @@ describe('settings connection snapshots from the Host (simulated)', () => {
   })
 
   it('ends its one watch when the dialog closes', async () => {
-    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-model'))], {}, ['codex'])
+    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-model'))], {}, [
+      'codex',
+    ])
     expect(t.watch.signals).toHaveLength(1)
     expect(t.watch.signals[0]!.aborted).toBe(false)
     await t.click('关闭设置')
@@ -3692,9 +4336,16 @@ describe('settings connection snapshots from the Host (simulated)', () => {
 
   it('reads CLIs that are not on screen through the two-slot queue', async () => {
     const reads: ReturnType<typeof deferred>[] = []
-    const accountStatus = vi.fn(() => { const read = deferred(); reads.push(read); return read.promise })
-    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-model'))], { accountStatus },
-      ['codex', 'qoder', 'kimi', 'mimo'])
+    const accountStatus = vi.fn(() => {
+      const read = deferred()
+      reads.push(read)
+      return read.promise
+    })
+    const t = await setupLive(
+      [row('codex', signedIn('codex'), listed('codex', 'codex-model'))],
+      { accountStatus },
+      ['codex', 'qoder', 'kimi', 'mimo'],
+    )
     expect(t.settingsConnectionStatus.mock.calls.map((call) => call[1])).toEqual(['codex'])
     expect(accountStatus).toHaveBeenCalledTimes(2)
     const first = accountStatus.mock.calls[0]![1] as CliId
@@ -3702,13 +4353,16 @@ describe('settings connection snapshots from the Host (simulated)', () => {
     await settle()
     // The third CLI starts only after one of the two slots is free.
     expect(accountStatus).toHaveBeenCalledTimes(3)
-    expect(new Set(accountStatus.mock.calls.map((call: any) => call[1]))).toEqual(new Set(['qoder', 'kimi', 'mimo']))
+    expect(new Set(accountStatus.mock.calls.map((call: any) => call[1]))).toEqual(
+      new Set(['qoder', 'kimi', 'mimo']),
+    )
     expect(t.refreshAccountStatus).not.toHaveBeenCalled()
   })
 
   it('shows a cleanup pause of the CLI on screen, which only a direct read reports', async () => {
     const accountStatus = vi.fn(async (_parent, cli: CliId) =>
-      status(cli, { state: 'unavailable', summary: '模拟：清理未确认，已暂停', cleanupBlocked: true }))
+      status(cli, { state: 'unavailable', summary: '模拟：清理未确认，已暂停', cleanupBlocked: true }),
+    )
     const t = await setupLive([], { accountStatus }, ['codex'])
     expect(t.settingsConnectionStatus.mock.calls.map((call) => call[1])).toEqual(['codex'])
     expect(accountStatus.mock.calls.map((call) => call[1])).toEqual(['codex'])
@@ -3718,7 +4372,12 @@ describe('settings connection snapshots from the Host (simulated)', () => {
   })
 
   it('shows the machine snapshot whatever project the conversation has, including none', async () => {
-    const t = await setupLive([row('codex', signedIn('codex'), listed('codex', 'codex-model'))], {}, ['codex'], 'no-project')
+    const t = await setupLive(
+      [row('codex', signedIn('codex'), listed('codex', 'codex-model'))],
+      {},
+      ['codex'],
+      'no-project',
+    )
     expect(t.watchSettingsConnections).toHaveBeenCalledTimes(1)
     expect(dot(t, 'codex')).toBe('connected')
     expect(t.text()).toContain('codex-model')
